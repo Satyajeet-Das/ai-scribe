@@ -579,57 +579,80 @@ describe("DraftWorkspace", () => {
   });
 
   describe("the original PDF", () => {
-    function fakeTab() {
-      const tab = { location: { href: "" }, opener: {} as unknown, close: vi.fn() };
-      vi.spyOn(window, "open").mockReturnValue(tab as unknown as Window);
-      return tab;
-    }
-
     beforeEach(() => {
+      localStorage.clear();
       vi.stubGlobal("URL", Object.assign(URL, { createObjectURL: vi.fn(() => "blob:original-pdf"), revokeObjectURL: vi.fn() }));
     });
     afterEach(() => vi.unstubAllGlobals());
 
-    it("opens the source page in a new tab from the API, never from a storage address", async () => {
+    const frame = () => screen.getByTitle(/^Original PDF, page/) as HTMLIFrameElement;
+
+    it("shows the source page beside the questions, from the API, never from a storage address", async () => {
       api.getFile.mockResolvedValue(new Blob(["%PDF"], { type: "application/pdf" }));
-      const tab = fakeTab();
-      const { user } = await setup([mcq({ sourcePages: [2, 3] })]);
+      const open = vi.spyOn(window, "open");
+      const { user } = await setup([mcq({ sourcePages: [2, 3] })], { document: { pageCount: 4 } });
       await user.click(screen.getByRole("button", { name: /edit question 1/i }));
       expect(screen.getByText("Found on pages 2, 3 of the paper.")).toBeInTheDocument();
 
       await user.click(screen.getByRole("button", { name: "View page 3 in the original PDF" }));
-      await waitFor(() => expect(tab.location.href).toBe("blob:original-pdf#page=3"));
-      expect(tab.opener).toBeNull();
-      expect(api.getFile).toHaveBeenCalledTimes(1);
+      await waitFor(() => expect(frame().getAttribute("src")).toBe("blob:original-pdf#page=3"));
+      expect(screen.getByText("Page 3 of 4")).toBeInTheDocument();
+      expect(open).not.toHaveBeenCalled();
 
       await user.click(screen.getByRole("button", { name: "View page 2 in the original PDF" }));
-      await waitFor(() => expect(tab.location.href).toBe("blob:original-pdf#page=2"));
+      await waitFor(() => expect(frame().getAttribute("src")).toBe("blob:original-pdf#page=2"));
       expect(api.getFile).toHaveBeenCalledTimes(1); // fetched once, kept in memory
     });
 
-    it("says so, and closes the empty tab, when the PDF cannot be fetched", async () => {
-      api.getFile.mockRejectedValueOnce(new ApiError("gone", 404));
-      const tab = fakeTab();
-      const { user } = await setup([mcq()]);
-      await user.click(screen.getByRole("button", { name: /edit question 1/i }));
-      await user.click(screen.getByRole("button", { name: "View page 1 in the original PDF" }));
-      await waitFor(() => expect(announcer()).toHaveTextContent(/original pdf could not be opened/i));
-      expect(tab.close).toHaveBeenCalled();
+    it("steps between pages and stops at the ends", async () => {
+      api.getFile.mockResolvedValue(new Blob(["%PDF"]));
+      const { user } = await setup([mcq({ sourcePages: [1] })], { document: { pageCount: 2 } });
+      await user.click(screen.getByRole("button", { name: /show original pdf/i }));
+      await waitFor(() => expect(frame().getAttribute("src")).toBe("blob:original-pdf#page=1"));
+      expect(screen.getByRole("button", { name: "Previous page" })).toBeDisabled();
+      await user.click(screen.getByRole("button", { name: "Next page" }));
+      expect(frame().getAttribute("src")).toBe("blob:original-pdf#page=2");
+      expect(screen.getByRole("button", { name: "Next page" })).toBeDisabled();
     });
 
-    it("explains a blocked pop-up", async () => {
+    it("keeps the file when hidden and shown again, and remembers the choice", async () => {
       api.getFile.mockResolvedValue(new Blob(["%PDF"]));
-      vi.spyOn(window, "open").mockReturnValue(null);
       const { user } = await setup([mcq()]);
-      await user.click(screen.getByRole("button", { name: /edit question 1/i }));
-      await user.click(screen.getByRole("button", { name: "View page 1 in the original PDF" }));
-      await waitFor(() => expect(announcer()).toHaveTextContent(/allow pop-ups/i));
+      await user.click(screen.getByRole("button", { name: /show original pdf/i }));
+      await waitFor(() => frame());
+      await user.click(screen.getByRole("button", { name: /hide the original pdf/i }));
+      expect(screen.queryByTitle(/^Original PDF/)).not.toBeInTheDocument();
+      expect(localStorage.getItem("draft-review:show-pdf")).toBe("0");
+      await user.click(screen.getByRole("button", { name: /show original pdf/i }));
+      await waitFor(() => frame());
+      expect(api.getFile).toHaveBeenCalledTimes(1);
+      expect(localStorage.getItem("draft-review:show-pdf")).toBe("1");
+    });
+
+    it("says so, and can try again, when the PDF cannot be fetched", async () => {
+      api.getFile.mockRejectedValueOnce(new ApiError("gone", 404)).mockResolvedValue(new Blob(["%PDF"]));
+      const { user } = await setup([mcq()]);
+      await user.click(screen.getByRole("button", { name: /show original pdf/i }));
+      const alert = await screen.findByText(/could not be found|no longer|not found/i);
+      expect(alert).toBeInTheDocument();
+      await user.click(screen.getByRole("button", { name: /try again/i }));
+      await waitFor(() => expect(frame().getAttribute("src")).toBe("blob:original-pdf#page=1"));
+      expect(api.getFile).toHaveBeenCalledTimes(2);
+    });
+
+    it("releases the blob address when the page is left", async () => {
+      api.getFile.mockResolvedValue(new Blob(["%PDF"]));
+      const { user, unmount } = await setup([mcq()]);
+      await user.click(screen.getByRole("button", { name: /show original pdf/i }));
+      await waitFor(() => frame());
+      unmount();
+      expect(URL.revokeObjectURL).toHaveBeenCalledWith("blob:original-pdf");
     });
 
     it("does not offer a source page for a question the teacher added", async () => {
       const { user } = await setup([essay({ origin: "TEACHER", sourcePages: [] })]);
       await user.click(screen.getByRole("button", { name: /edit question 2/i }));
-      expect(screen.queryByRole("button", { name: /original pdf/i })).not.toBeInTheDocument();
+      expect(screen.queryByRole("button", { name: /view page/i })).not.toBeInTheDocument();
     });
   });
 

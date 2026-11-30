@@ -14,7 +14,7 @@ export default function ReviewExtractedQuestionsPage({
   return (
     <ProtectedRoute allowedRoles={["TEACHER", "ADMIN"]}>
       <div className="min-h-screen bg-background pb-16">
-        <div className={DESIGN_TOKENS.layout.containerNarrow}>
+        <div className={DESIGN_TOKENS.layout.container}>
           <div className="py-6 sm:py-8">
             <DraftReview examId={id} documentId={documentId} />
           </div>
