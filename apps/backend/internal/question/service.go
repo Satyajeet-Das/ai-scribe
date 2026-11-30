@@ -2,6 +2,7 @@ package question
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"time"
 
@@ -15,6 +16,8 @@ import (
 
 type ExamReader interface {
 	GetExam(ctx context.Context, id uuid.UUID) (*exam.Exam, error)
+	// GetExamForCaller refuses students an exam that is not published and assigned to them.
+	GetExamForCaller(ctx context.Context, id uuid.UUID, caller exam.Caller) (*exam.Exam, error)
 }
 
 type Service interface {
@@ -86,7 +89,46 @@ func (s *questionService) validateExamForModification(ctx context.Context, examI
 		return nil, ErrExamNotDraft
 	}
 
+	if err := s.ensureNoSessions(ctx, examID); err != nil {
+		return nil, err
+	}
+
 	return ex, nil
+}
+
+// ensureNoSessions keeps the questions students have sat as they were: an exam
+// can be unpublished after sessions exist, but its questions no longer change.
+func (s *questionService) ensureNoSessions(ctx context.Context, examID uuid.UUID, tx ...database.DBTX) error {
+	sat, err := s.repo.HasSessions(ctx, examID, tx...)
+	if err != nil {
+		return err
+	}
+	if sat {
+		return ErrExamHasSessions
+	}
+	return nil
+}
+
+// authorizeRead lets a student read questions only of a published exam assigned
+// to them. Any other exam looks to them like one that does not exist.
+func (s *questionService) authorizeRead(ctx context.Context, examID uuid.UUID, caller Caller) error {
+	var ex *exam.Exam
+	var err error
+	if caller.IsStudent() {
+		ex, err = s.examReader.GetExamForCaller(ctx, examID, exam.Caller{ID: caller.ID, Role: caller.Role})
+		if errors.Is(err, exam.ErrUnauthorizedCreator) {
+			return exam.ErrExamNotFound
+		}
+	} else {
+		ex, err = s.examReader.GetExam(ctx, examID)
+	}
+	if err != nil {
+		return err
+	}
+	if ex == nil {
+		return exam.ErrExamNotFound
+	}
+	return nil
 }
 
 func (s *questionService) GetQuestion(ctx context.Context, id uuid.UUID) (*Question, error) {
@@ -102,17 +144,8 @@ func (s *questionService) GetQuestionForCaller(ctx context.Context, id uuid.UUID
 		return nil, ErrQuestionNotFound
 	}
 
-	ex, err := s.examReader.GetExam(ctx, q.ExamID)
-	if err != nil {
+	if err := s.authorizeRead(ctx, q.ExamID, caller); err != nil {
 		return nil, err
-	}
-	if ex == nil {
-		return nil, exam.ErrExamNotFound
-	}
-
-	// If exam is draft, students cannot view questions
-	if caller.IsStudent() && ex.Status == exam.StatusDraft {
-		return nil, exam.ErrExamNotFound
 	}
 
 	return q, nil
@@ -123,16 +156,8 @@ func (s *questionService) ListQuestionsByExam(ctx context.Context, examID uuid.U
 }
 
 func (s *questionService) ListQuestionsByExamForCaller(ctx context.Context, examID uuid.UUID, caller Caller) ([]Question, error) {
-	ex, err := s.examReader.GetExam(ctx, examID)
-	if err != nil {
+	if err := s.authorizeRead(ctx, examID, caller); err != nil {
 		return nil, err
-	}
-	if ex == nil {
-		return nil, exam.ErrExamNotFound
-	}
-
-	if caller.IsStudent() && ex.Status == exam.StatusDraft {
-		return nil, exam.ErrExamNotFound
 	}
 
 	return s.repo.ListByExamID(ctx, examID)
@@ -406,16 +431,8 @@ func (s *questionService) GetOptionForCaller(ctx context.Context, questionID, op
 		return nil, ErrOptionNotFound
 	}
 
-	ex, err := s.examReader.GetExam(ctx, q.ExamID)
-	if err != nil {
+	if err := s.authorizeRead(ctx, q.ExamID, caller); err != nil {
 		return nil, err
-	}
-	if ex == nil {
-		return nil, exam.ErrExamNotFound
-	}
-
-	if caller.IsStudent() && ex.Status == exam.StatusDraft {
-		return nil, exam.ErrExamNotFound
 	}
 
 	return opt, nil
@@ -434,16 +451,8 @@ func (s *questionService) ListOptionsForCaller(ctx context.Context, questionID u
 		return nil, ErrQuestionNotFound
 	}
 
-	ex, err := s.examReader.GetExam(ctx, q.ExamID)
-	if err != nil {
+	if err := s.authorizeRead(ctx, q.ExamID, caller); err != nil {
 		return nil, err
-	}
-	if ex == nil {
-		return nil, exam.ErrExamNotFound
-	}
-
-	if caller.IsStudent() && ex.Status == exam.StatusDraft {
-		return nil, exam.ErrExamNotFound
 	}
 
 	return s.repo.ListOptionsByQuestionID(ctx, questionID)

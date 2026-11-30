@@ -301,6 +301,7 @@ func (h *Handler) mapError(err error) error {
 		return httperrs.NewForbiddenError("Forbidden: only the exam creator or admin can perform this action", false)
 	}
 	if errors.Is(err, ErrExamNotDraft) ||
+		errors.Is(err, ErrExamHasSessions) ||
 		errors.Is(err, ErrExamArchived) ||
 		errors.Is(err, ErrInvalidQuestionType) ||
 		errors.Is(err, ErrOptionKeyDuplicate) ||

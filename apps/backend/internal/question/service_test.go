@@ -3,6 +3,7 @@ package question
 import (
 	"context"
 	"errors"
+	"slices"
 	"sort"
 	"testing"
 
@@ -19,6 +20,11 @@ import (
 type mockQuestionRepo struct {
 	questions map[uuid.UUID]*Question
 	options   map[uuid.UUID]*QuestionOption
+	sat       bool // some student has started the exam
+}
+
+func (m *mockQuestionRepo) HasSessions(context.Context, uuid.UUID, ...database.DBTX) (bool, error) {
+	return m.sat, nil
 }
 
 func newMockQuestionRepo() *mockQuestionRepo {
@@ -175,6 +181,22 @@ func (m *mockTxManager) WithTx(ctx context.Context, fn func(database.DBTX) error
 
 type mockExamReader struct {
 	exams map[uuid.UUID]*exam.Exam
+	// assigned lists the students each exam is assigned to.
+	assigned map[uuid.UUID][]uuid.UUID
+}
+
+func (m *mockExamReader) GetExamForCaller(ctx context.Context, id uuid.UUID, caller exam.Caller) (*exam.Exam, error) {
+	e, err := m.GetExam(ctx, id)
+	if err != nil || !caller.IsStudent() {
+		return e, err
+	}
+	if e.Status != exam.StatusPublished {
+		return nil, exam.ErrExamNotFound
+	}
+	if !slices.Contains(m.assigned[id], caller.ID) {
+		return nil, exam.ErrUnauthorizedCreator
+	}
+	return e, nil
 }
 
 func (m *mockExamReader) GetExam(ctx context.Context, id uuid.UUID) (*exam.Exam, error) {
@@ -536,8 +558,35 @@ func TestQuestionService_StudentAccessAndVisibility(t *testing.T) {
 		assert.ErrorIs(t, err, exam.ErrExamNotFound)
 	})
 
-	t.Run("students can view questions once published", func(t *testing.T) {
+	t.Run("students who are not assigned cannot view questions", func(t *testing.T) {
 		examReader.exams[examID].Status = exam.StatusPublished
+
+		_, err := svc.GetQuestionForCaller(ctx, q.ID, studentCaller)
+		assert.ErrorIs(t, err, exam.ErrExamNotFound)
+		_, err = svc.ListQuestionsByExamForCaller(ctx, examID, studentCaller)
+		assert.ErrorIs(t, err, exam.ErrExamNotFound)
+		_, err = svc.ListOptionsForCaller(ctx, q.ID, studentCaller)
+		assert.ErrorIs(t, err, exam.ErrExamNotFound)
+		_, err = svc.GetOptionForCaller(ctx, q.ID, q.Options[0].ID, studentCaller)
+		assert.ErrorIs(t, err, exam.ErrExamNotFound)
+	})
+
+	t.Run("questions are frozen once a student has started", func(t *testing.T) {
+		examReader.exams[examID].Status = exam.StatusDraft
+		repo.sat = true
+		defer func() { repo.sat = false }()
+
+		text := "A different question"
+		_, err := svc.UpdateQuestion(ctx, q.ID, UpdateQuestionRequest{Text: &text}, teacherCaller)
+		assert.ErrorIs(t, err, ErrExamHasSessions)
+		assert.ErrorIs(t, svc.DeleteQuestion(ctx, q.ID, teacherCaller), ErrExamHasSessions)
+		_, err = svc.ImportQuestions(ctx, nil, examID, []ImportItem{{Text: "Imported", Type: TypeEssay, Points: 1}})
+		assert.ErrorIs(t, err, ErrExamHasSessions)
+	})
+
+	t.Run("assigned students can view questions once published", func(t *testing.T) {
+		examReader.exams[examID].Status = exam.StatusPublished
+		examReader.assigned = map[uuid.UUID][]uuid.UUID{examID: {studentID}}
 
 		viewedQ, err := svc.GetQuestionForCaller(ctx, q.ID, studentCaller)
 		require.NoError(t, err)

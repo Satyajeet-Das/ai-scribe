@@ -55,6 +55,11 @@ const BY_CODE: Record<string, { message: string; kind: DocumentErrorKind; retrya
     kind: "conflict",
     retryable: false,
   },
+  EXAM_HAS_SESSIONS: {
+    message: "Students have already started this exam, so its questions can't be changed.",
+    kind: "conflict",
+    retryable: false,
+  },
   INVALID_STATE: {
     message: "That can't be done while the document is in its current state. Reload and try again.",
     kind: "conflict",

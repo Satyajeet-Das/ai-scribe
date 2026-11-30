@@ -15,6 +15,7 @@ import (
 
 	platformauth "github.com/Satyajeet-Das/ai-scribe/internal/platform/auth"
 	httperrs "github.com/Satyajeet-Das/ai-scribe/internal/platform/http/errors"
+	"github.com/Satyajeet-Das/ai-scribe/internal/question"
 )
 
 // uploadOverhead is how much a multipart upload may exceed the file itself:
@@ -389,6 +390,8 @@ func (h *Handler) mapError(err error) error {
 		return httperrs.NewForbiddenError(ErrForbiddenRole.Error(), true)
 	case errors.Is(err, ErrExamNotDraft):
 		return apiError(http.StatusConflict, "EXAM_NOT_DRAFT", "Questions can only be added to a draft exam.", nil)
+	case errors.Is(err, question.ErrExamHasSessions):
+		return apiError(http.StatusConflict, "EXAM_HAS_SESSIONS", "Students have already started this exam, so its questions can't be changed.", nil)
 	case errors.Is(err, ErrExtractionUnavailable):
 		return apiError(http.StatusServiceUnavailable, "EXTRACTION_UNAVAILABLE", "Reading exam documents is not set up on this server.", nil)
 	case errors.Is(err, ErrFileTooLarge):

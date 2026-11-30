@@ -7,6 +7,7 @@ var (
 	ErrOptionNotFound                = errors.New("question option not found")
 	ErrExamNotDraft                  = errors.New("cannot modify questions: exam is already published or completed")
 	ErrExamArchived                  = errors.New("cannot add or modify questions: exam is archived")
+	ErrExamHasSessions               = errors.New("cannot modify questions: students have already started this exam")
 	ErrInvalidQuestionType           = errors.New("invalid question type: must be MCQ, ESSAY, or VOICE")
 	ErrOptionKeyDuplicate            = errors.New("option key already exists for this question")
 	ErrOptionsOnlyForMCQ             = errors.New("options can only be added to multiple choice questions")

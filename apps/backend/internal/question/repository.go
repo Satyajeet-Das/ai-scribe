@@ -30,6 +30,9 @@ type Repository interface {
 	GetMaxQuestionNumber(ctx context.Context, examID uuid.UUID, tx ...database.DBTX) (int, error)
 	ReorderQuestions(ctx context.Context, examID uuid.UUID, orderMap map[uuid.UUID]int, tx ...database.DBTX) error
 	ResequenceQuestions(ctx context.Context, examID uuid.UUID, tx ...database.DBTX) error
+
+	// HasSessions reports whether any student has ever started the exam.
+	HasSessions(ctx context.Context, examID uuid.UUID, tx ...database.DBTX) (bool, error)
 }
 
 type pgRepository struct {
@@ -342,6 +345,16 @@ func (r *pgRepository) GetMaxQuestionNumber(ctx context.Context, examID uuid.UUI
 		return 0, err
 	}
 	return maxNum, nil
+}
+
+func (r *pgRepository) HasSessions(ctx context.Context, examID uuid.UUID, tx ...database.DBTX) (bool, error) {
+	db := r.getDB(tx...)
+	query := `SELECT EXISTS (SELECT 1 FROM sessions WHERE exam_id = $1)`
+	var exists bool
+	if err := db.QueryRow(ctx, query, examID).Scan(&exists); err != nil {
+		return false, err
+	}
+	return exists, nil
 }
 
 func (r *pgRepository) ReorderQuestions(ctx context.Context, examID uuid.UUID, orderMap map[uuid.UUID]int, tx ...database.DBTX) error {

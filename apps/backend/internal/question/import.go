@@ -82,6 +82,9 @@ func (s *questionService) ImportQuestions(ctx context.Context, tx database.DBTX,
 			return nil, err
 		}
 	}
+	if err := s.ensureNoSessions(ctx, examID, tx); err != nil {
+		return nil, err
+	}
 	maxNum, err := s.repo.GetMaxQuestionNumber(ctx, examID, tx)
 	if err != nil {
 		return nil, err
