@@ -151,10 +151,13 @@ func (Rules) Classify(_ context.Context, in Input) (Intent, error) {
 				return Intent{Name: SelectOption, OptionKey: opt.Key, Confidence: 1}, nil
 			}
 		}
-		// The exact text of exactly one option.
+		// The exact text of exactly one option. Where symbols carry meaning,
+		// comparing normalized words would confuse "-2" with "2", so those are
+		// chosen by letter only.
 		match, count := "", 0
+		spoken := TextMatchable(in.Transcript)
 		for _, opt := range in.Options {
-			if Normalize(opt.Text) == candidate {
+			if spoken && TextMatchable(opt.Text) && Normalize(opt.Text) == candidate {
 				match = opt.Key
 				count++
 			}
@@ -169,6 +172,66 @@ func (Rules) Classify(_ context.Context, in Input) (Intent, error) {
 		return Intent{Name: DictateAnswer, Confidence: 1}, nil
 	}
 	return Intent{Name: Unknown}, nil
+}
+
+// TextMatchable reports whether nothing that carries meaning is lost when s is
+// normalized, so it may be compared with spoken words. Sentence punctuation and
+// hyphenated words are fine; mathematical notation is not.
+func TextMatchable(s string) bool {
+	r := []rune(s)
+	at := func(i int) rune {
+		if i < 0 || i >= len(r) {
+			return 0
+		}
+		return r[i]
+	}
+	// letters counts the letters next to position i in direction step, past any spaces.
+	letters := func(i, step int) int {
+		j := i + step
+		for unicode.IsSpace(at(j)) {
+			j += step
+		}
+		n := 0
+		for unicode.IsLetter(at(j)) {
+			n++
+			j += step
+		}
+		return n
+	}
+	for i, c := range r {
+		switch {
+		case unicode.IsLetter(c) || unicode.IsDigit(c) || unicode.IsSpace(c) || unicode.IsMark(c):
+		case unicode.IsNumber(c): // superscripts and fractions such as ² and ½
+			return false
+		case unicode.Is(unicode.Sc, c): // money is fine, "$x$" is not
+			if !unicode.IsDigit(at(i + 1)) {
+				return false
+			}
+		case unicode.IsSymbol(c) || strings.ContainsRune(`*/\_{}[]#%′″`, c):
+			return false
+		case unicode.Is(unicode.Pd, c): // only between words: "well-known", not "x-y" or "-2"
+			if letters(i, -1) < 2 || letters(i, 1) < 2 {
+				return false
+			}
+		case c == '!': // not a factorial
+			if unicode.IsDigit(at(i-1)) || letters(i, -1) == 1 {
+				return false
+			}
+		case c == '(': // not function application: "f(x)"
+			if unicode.IsLetter(at(i-1)) || unicode.IsDigit(at(i-1)) {
+				return false
+			}
+		case c == '\'' || c == '’': // not a derivative: "f'"
+			if letters(i, -1) == 1 && !unicode.IsLetter(at(i+1)) {
+				return false
+			}
+		case c == '.': // not a leading decimal point: ".5"
+			if unicode.IsDigit(at(i+1)) && !unicode.IsDigit(at(i-1)) {
+				return false
+			}
+		}
+	}
+	return true
 }
 
 // Normalize lower-cases text, drops punctuation and collapses whitespace.

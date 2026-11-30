@@ -216,7 +216,13 @@ func (c *conversation) currentQuestion(t *turn) (*session.StudentQuestionRespons
 func (c *conversation) classifierInput(transcript string, q *session.StudentQuestionResponse) intent.Input {
 	in := intent.Input{Transcript: transcript, QuestionType: string(q.Type)}
 	for _, o := range q.Options {
-		in.Options = append(in.Options, intent.Option{Key: o.OptionKey, Text: o.OptionText})
+		// A classifier compares words, so it is not shown text whose symbols
+		// matter; the student chooses such an option by its letter.
+		text := o.OptionText
+		if !intent.TextMatchable(text) {
+			text = ""
+		}
+		in.Options = append(in.Options, intent.Option{Key: o.OptionKey, Text: text})
 	}
 	c.dialogMu.Lock()
 	in.AwaitingConfirmation = c.pending != nil
