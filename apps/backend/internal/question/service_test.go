@@ -3,11 +3,14 @@ package question
 import (
 	"context"
 	"errors"
+	"net/http"
+	"net/http/httptest"
 	"slices"
 	"sort"
 	"testing"
 
 	"github.com/google/uuid"
+	"github.com/labstack/echo/v4"
 	"github.com/rs/zerolog"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -15,6 +18,7 @@ import (
 	"github.com/Satyajeet-Das/ai-scribe/internal/exam"
 	platformauth "github.com/Satyajeet-Das/ai-scribe/internal/platform/auth"
 	"github.com/Satyajeet-Das/ai-scribe/internal/platform/database"
+	httperrs "github.com/Satyajeet-Das/ai-scribe/internal/platform/http/errors"
 )
 
 type mockQuestionRepo struct {
@@ -186,17 +190,28 @@ type mockExamReader struct {
 }
 
 func (m *mockExamReader) GetExamForCaller(ctx context.Context, id uuid.UUID, caller exam.Caller) (*exam.Exam, error) {
+	// The same rules as the exam service.
 	e, err := m.GetExam(ctx, id)
-	if err != nil || !caller.IsStudent() {
-		return e, err
+	switch {
+	case err != nil:
+		return nil, err
+	case caller.IsAdmin():
+		return e, nil
+	case caller.IsTeacher():
+		if !caller.CanManage(e.CreatedBy) {
+			return nil, exam.ErrUnauthorizedCreator
+		}
+		return e, nil
+	case caller.IsStudent():
+		if e.Status != exam.StatusPublished {
+			return nil, exam.ErrExamNotFound
+		}
+		if !slices.Contains(m.assigned[id], caller.ID) {
+			return nil, exam.ErrUnauthorizedCreator
+		}
+		return e, nil
 	}
-	if e.Status != exam.StatusPublished {
-		return nil, exam.ErrExamNotFound
-	}
-	if !slices.Contains(m.assigned[id], caller.ID) {
-		return nil, exam.ErrUnauthorizedCreator
-	}
-	return e, nil
+	return nil, exam.ErrInvalidCallerRole
 }
 
 func (m *mockExamReader) GetExam(ctx context.Context, id uuid.UUID) (*exam.Exam, error) {
@@ -552,7 +567,7 @@ func TestQuestionService_StudentAccessAndVisibility(t *testing.T) {
 
 	t.Run("students cannot view draft exam questions", func(t *testing.T) {
 		_, err := svc.GetQuestionForCaller(ctx, q.ID, studentCaller)
-		assert.ErrorIs(t, err, exam.ErrExamNotFound)
+		assert.ErrorIs(t, err, ErrQuestionNotFound)
 
 		_, err = svc.ListQuestionsByExamForCaller(ctx, examID, studentCaller)
 		assert.ErrorIs(t, err, exam.ErrExamNotFound)
@@ -562,13 +577,13 @@ func TestQuestionService_StudentAccessAndVisibility(t *testing.T) {
 		examReader.exams[examID].Status = exam.StatusPublished
 
 		_, err := svc.GetQuestionForCaller(ctx, q.ID, studentCaller)
-		assert.ErrorIs(t, err, exam.ErrExamNotFound)
+		assert.ErrorIs(t, err, ErrQuestionNotFound)
 		_, err = svc.ListQuestionsByExamForCaller(ctx, examID, studentCaller)
 		assert.ErrorIs(t, err, exam.ErrExamNotFound)
 		_, err = svc.ListOptionsForCaller(ctx, q.ID, studentCaller)
-		assert.ErrorIs(t, err, exam.ErrExamNotFound)
+		assert.ErrorIs(t, err, ErrQuestionNotFound)
 		_, err = svc.GetOptionForCaller(ctx, q.ID, q.Options[0].ID, studentCaller)
-		assert.ErrorIs(t, err, exam.ErrExamNotFound)
+		assert.ErrorIs(t, err, ErrQuestionNotFound)
 	})
 
 	t.Run("questions are frozen once a student has started", func(t *testing.T) {
@@ -597,5 +612,86 @@ func TestQuestionService_StudentAccessAndVisibility(t *testing.T) {
 		require.Len(t, studentResp.Options, 2)
 		assert.Equal(t, "A", studentResp.Options[0].OptionKey)
 		assert.Equal(t, "George Washington", studentResp.Options[0].OptionText)
+	})
+}
+
+func TestQuestionService_OnlyTheOwnerOrAnAdminReadsAsStaff(t *testing.T) {
+	repo := newMockQuestionRepo()
+	logger := zerolog.Nop()
+	creatorID, examID := uuid.New(), uuid.New()
+	examReader := &mockExamReader{exams: map[uuid.UUID]*exam.Exam{
+		examID: {Title: "History Exam", Status: exam.StatusDraft, CreatedBy: creatorID},
+	}}
+	svc := NewService(repo, examReader, &mockTxManager{}, &logger)
+	ctx := context.Background()
+	owner := Caller{ID: creatorID, Role: platformauth.RoleTeacher}
+
+	mcq, err := svc.CreateQuestion(ctx, examID, CreateQuestionRequest{
+		Text: "Who was the first president?", Type: TypeMCQ, Points: 2,
+		Options: []CreateOptionRequest{{OptionKey: "A", OptionText: "George Washington", IsCorrect: true}},
+	}, owner)
+	require.NoError(t, err)
+	essay, err := svc.CreateQuestion(ctx, examID, CreateQuestionRequest{Text: "Explain why.", Type: TypeEssay, Points: 2}, owner)
+	require.NoError(t, err)
+	optionID := mcq.Options[0].ID
+
+	otherTeacher := Caller{ID: uuid.New(), Role: platformauth.RoleTeacher}
+	for _, status := range []exam.Status{exam.StatusDraft, exam.StatusPublished} {
+		examReader.exams[examID].Status = status
+
+		for name, caller := range map[string]Caller{"owner": owner, "admin": {ID: uuid.New(), Role: platformauth.RoleAdmin}} {
+			_, err := svc.ListQuestionsByExamForCaller(ctx, examID, caller)
+			assert.NoError(t, err, "%s %s", status, name)
+			_, err = svc.GetQuestionForCaller(ctx, mcq.ID, caller)
+			assert.NoError(t, err, "%s %s", status, name)
+			_, err = svc.ListOptionsForCaller(ctx, mcq.ID, caller)
+			assert.NoError(t, err, "%s %s", status, name)
+			_, err = svc.GetOptionForCaller(ctx, mcq.ID, optionID, caller)
+			assert.NoError(t, err, "%s %s", status, name)
+		}
+
+		for name, caller := range map[string]Caller{
+			"another teacher": otherTeacher,
+			"proctor":         {ID: uuid.New(), Role: platformauth.RoleProctor},
+			"no role":         {ID: creatorID},
+		} {
+			_, err := svc.ListQuestionsByExamForCaller(ctx, examID, caller)
+			assert.ErrorIs(t, err, exam.ErrExamNotFound, "%s %s", status, name)
+			_, err = svc.GetQuestionForCaller(ctx, mcq.ID, caller)
+			assert.ErrorIs(t, err, ErrQuestionNotFound, "%s %s", status, name)
+			_, err = svc.ListOptionsForCaller(ctx, mcq.ID, caller)
+			assert.ErrorIs(t, err, ErrQuestionNotFound, "%s %s", status, name)
+			_, err = svc.GetOptionForCaller(ctx, mcq.ID, optionID, caller)
+			assert.ErrorIs(t, err, ErrQuestionNotFound, "%s %s", status, name)
+			// A made-up option ID gets the same answer as a real one.
+			_, err = svc.GetOptionForCaller(ctx, mcq.ID, uuid.New(), caller)
+			assert.ErrorIs(t, err, ErrQuestionNotFound, "%s %s", status, name)
+		}
+	}
+
+	t.Run("a write by another teacher does not reveal the question type", func(t *testing.T) {
+		_, err := svc.CreateOption(ctx, essay.ID, CreateOptionRequest{OptionKey: "A", OptionText: "x"}, otherTeacher)
+		assert.ErrorIs(t, err, ErrUnauthorizedCreator)
+		_, err = svc.SetCorrectOption(ctx, essay.ID, uuid.New(), otherTeacher)
+		assert.ErrorIs(t, err, ErrUnauthorizedCreator)
+	})
+
+	t.Run("over HTTP another teacher gets 404 and no answer key", func(t *testing.T) {
+		e := echo.New()
+		h := NewHandler(svc)
+		req := httptest.NewRequest(http.MethodGet, "/", nil)
+		rec := httptest.NewRecorder()
+		c := e.NewContext(req, rec)
+		c.SetParamNames("id")
+		c.SetParamValues(mcq.ID.String())
+		c.Set("user_id", otherTeacher.ID.String())
+		c.Set("user_role", string(otherTeacher.Role))
+
+		err := h.GetQuestion(c)
+
+		var httpErr *httperrs.HTTPError
+		require.ErrorAs(t, err, &httpErr)
+		assert.Equal(t, http.StatusNotFound, httpErr.Status)
+		assert.NotContains(t, rec.Body.String(), "isCorrect")
 	})
 }

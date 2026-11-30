@@ -109,18 +109,14 @@ func (s *questionService) ensureNoSessions(ctx context.Context, examID uuid.UUID
 	return nil
 }
 
-// authorizeRead lets a student read questions only of a published exam assigned
-// to them. Any other exam looks to them like one that does not exist.
+// authorizeRead admits those who may see the exam: an administrator, the teacher
+// who owns it, or a student it is published and assigned to. To anyone else it
+// looks like an exam that does not exist. Teachers are given the answer key, so
+// this is what keeps it from other teachers.
 func (s *questionService) authorizeRead(ctx context.Context, examID uuid.UUID, caller Caller) error {
-	var ex *exam.Exam
-	var err error
-	if caller.IsStudent() {
-		ex, err = s.examReader.GetExamForCaller(ctx, examID, exam.Caller{ID: caller.ID, Role: caller.Role})
-		if errors.Is(err, exam.ErrUnauthorizedCreator) {
-			return exam.ErrExamNotFound
-		}
-	} else {
-		ex, err = s.examReader.GetExam(ctx, examID)
+	ex, err := s.examReader.GetExamForCaller(ctx, examID, exam.Caller{ID: caller.ID, Role: caller.Role})
+	if errors.Is(err, exam.ErrUnauthorizedCreator) || errors.Is(err, exam.ErrInvalidCallerRole) {
+		return exam.ErrExamNotFound
 	}
 	if err != nil {
 		return err
@@ -131,24 +127,31 @@ func (s *questionService) authorizeRead(ctx context.Context, examID uuid.UUID, c
 	return nil
 }
 
-func (s *questionService) GetQuestion(ctx context.Context, id uuid.UUID) (*Question, error) {
-	return s.repo.GetByIDWithOptions(ctx, id)
-}
-
-func (s *questionService) GetQuestionForCaller(ctx context.Context, id uuid.UUID, caller Caller) (*Question, error) {
-	q, err := s.repo.GetByIDWithOptions(ctx, id)
+// readableQuestion returns a question the caller may see. One they may not see is
+// answered exactly like one that does not exist.
+func (s *questionService) readableQuestion(ctx context.Context, q *Question, err error, caller Caller) (*Question, error) {
 	if err != nil {
 		return nil, err
 	}
 	if q == nil {
 		return nil, ErrQuestionNotFound
 	}
-
 	if err := s.authorizeRead(ctx, q.ExamID, caller); err != nil {
+		if errors.Is(err, exam.ErrExamNotFound) {
+			return nil, ErrQuestionNotFound
+		}
 		return nil, err
 	}
-
 	return q, nil
+}
+
+func (s *questionService) GetQuestion(ctx context.Context, id uuid.UUID) (*Question, error) {
+	return s.repo.GetByIDWithOptions(ctx, id)
+}
+
+func (s *questionService) GetQuestionForCaller(ctx context.Context, id uuid.UUID, caller Caller) (*Question, error) {
+	q, err := s.repo.GetByIDWithOptions(ctx, id)
+	return s.readableQuestion(ctx, q, err, caller)
 }
 
 func (s *questionService) ListQuestionsByExam(ctx context.Context, examID uuid.UUID) ([]Question, error) {
@@ -416,11 +419,8 @@ func (s *questionService) GetOption(ctx context.Context, id uuid.UUID) (*Questio
 
 func (s *questionService) GetOptionForCaller(ctx context.Context, questionID, optionID uuid.UUID, caller Caller) (*QuestionOption, error) {
 	q, err := s.repo.GetByID(ctx, questionID)
-	if err != nil {
+	if _, err := s.readableQuestion(ctx, q, err, caller); err != nil {
 		return nil, err
-	}
-	if q == nil {
-		return nil, ErrQuestionNotFound
 	}
 
 	opt, err := s.repo.GetOptionByID(ctx, optionID)
@@ -429,10 +429,6 @@ func (s *questionService) GetOptionForCaller(ctx context.Context, questionID, op
 	}
 	if opt == nil || opt.QuestionID != questionID {
 		return nil, ErrOptionNotFound
-	}
-
-	if err := s.authorizeRead(ctx, q.ExamID, caller); err != nil {
-		return nil, err
 	}
 
 	return opt, nil
@@ -444,14 +440,7 @@ func (s *questionService) ListOptions(ctx context.Context, questionID uuid.UUID)
 
 func (s *questionService) ListOptionsForCaller(ctx context.Context, questionID uuid.UUID, caller Caller) ([]QuestionOption, error) {
 	q, err := s.repo.GetByID(ctx, questionID)
-	if err != nil {
-		return nil, err
-	}
-	if q == nil {
-		return nil, ErrQuestionNotFound
-	}
-
-	if err := s.authorizeRead(ctx, q.ExamID, caller); err != nil {
+	if _, err := s.readableQuestion(ctx, q, err, caller); err != nil {
 		return nil, err
 	}
 
@@ -471,12 +460,12 @@ func (s *questionService) CreateOption(ctx context.Context, questionID uuid.UUID
 		return nil, ErrQuestionNotFound
 	}
 
-	if q.Type != TypeMCQ {
-		return nil, ErrOptionsOnlyForMCQ
-	}
-
 	if _, err := s.validateExamForModification(ctx, q.ExamID, caller); err != nil {
 		return nil, err
+	}
+
+	if q.Type != TypeMCQ {
+		return nil, ErrOptionsOnlyForMCQ
 	}
 
 	existingOpts, err := s.repo.ListOptionsByQuestionID(ctx, questionID)
@@ -658,12 +647,12 @@ func (s *questionService) SetCorrectOption(ctx context.Context, questionID, opti
 		return nil, ErrQuestionNotFound
 	}
 
-	if q.Type != TypeMCQ {
-		return nil, ErrOptionsOnlyForMCQ
-	}
-
 	if _, err := s.validateExamForModification(ctx, q.ExamID, caller); err != nil {
 		return nil, err
+	}
+
+	if q.Type != TypeMCQ {
+		return nil, ErrOptionsOnlyForMCQ
 	}
 
 	opt, err := s.repo.GetOptionByID(ctx, optionID)
