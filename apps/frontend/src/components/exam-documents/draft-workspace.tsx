@@ -309,7 +309,7 @@ export function DraftWorkspace({ examId, documentId, exam }: DraftWorkspaceProps
           </p>
         </Card>
       ) : (
-        <Card className="flex items-start gap-3 border-amber-300 bg-amber-50 p-4 dark:border-amber-800 dark:bg-amber-950/40" role="note">
+        <Card className="flex-row items-start gap-3 border border-amber-300 bg-amber-50 px-4 py-4 text-amber-950 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-100" role="note">
           <FileWarning className="mt-0.5 size-5 shrink-0 text-amber-700 dark:text-amber-300" aria-hidden="true" />
           <div className="space-y-1 text-sm">
             <p className="font-semibold">This is a draft for you to check, not part of the exam.</p>
