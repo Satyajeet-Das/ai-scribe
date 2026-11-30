@@ -2,18 +2,29 @@
 
 import Link from "next/link";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { AlertCircle, CheckCircle2, FileWarning, Info, Loader2, Plus, RefreshCw } from "lucide-react";
+import { AlertCircle, CheckCircle2, FileText, FileWarning, Info, Loader2, Plus, RefreshCw } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
+import { useDocumentPdf } from "@/hooks/use-document-pdf";
 import { useExamDraft } from "@/hooks/use-exam-draft";
 import { type DocumentError } from "@/lib/document-errors";
 import { attentionFor, blankForm, questionLabel } from "@/lib/draft-form";
-import { examDocumentsApi } from "@/services/exam-documents-api";
 import type { Exam } from "@/types/exam-types";
 import type { ApproveResult, DraftQuestion } from "@/types/exam-document";
 import { ConfirmDialog } from "./confirm-dialog";
 import { QuestionCard, type FocusTarget } from "./question-card";
+import { PdfPreview } from "./pdf-preview";
 import { QuestionEditor } from "./question-editor";
+
+const PDF_PREF_KEY = "draft-review:show-pdf";
+
+function readPdfPreference(): boolean {
+  try {
+    return typeof window !== "undefined" && localStorage.getItem(PDF_PREF_KEY) === "1";
+  } catch {
+    return false;
+  }
+}
 
 interface DraftWorkspaceProps {
   examId: string;
@@ -79,40 +90,37 @@ export function DraftWorkspace({ examId, documentId, exam }: DraftWorkspaceProps
     return () => window.removeEventListener("beforeunload", warn);
   }, [hasUnsaved]);
 
-  // ---- the original PDF, fetched once through the API and held in memory ----
-  const pdfUrl = useRef<Promise<string> | null>(null);
-  const createdUrl = useRef<string | null>(null);
-  useEffect(
-    () => () => {
-      if (createdUrl.current) URL.revokeObjectURL(createdUrl.current);
-    },
-    []
-  );
+  // ---- the original PDF, shown beside the questions and fetched only once it is first asked for ----
+  const [pdfOpen, setPdfOpen] = useState(() => readPdfPreference());
+  const [pdfRequested, setPdfRequested] = useState(pdfOpen);
+  const [pdfPage, setPdfPage] = useState(1);
+  const pdfPane = useRef<HTMLElement>(null);
+  const { pdf, retry: retryPdf } = useDocumentPdf(examId, documentId, pdfRequested);
+  const lastPage = Math.max(1, draft?.document.pageCount ?? 1);
+
+  const setPdfVisible = useCallback((open: boolean) => {
+    setPdfOpen(open);
+    if (open) setPdfRequested(true);
+    try {
+      localStorage.setItem(PDF_PREF_KEY, open ? "1" : "0");
+    } catch {
+      // Private mode or full storage: the choice just is not remembered.
+    }
+  }, []);
+
   const openSource = useCallback(
-    async (page: number) => {
-      // Open the tab now, while the click still counts as a user action, and point it at the PDF when it arrives.
-      const tab = window.open("about:blank", "_blank");
-      if (tab) tab.opener = null;
-      try {
-        pdfUrl.current ??= examDocumentsApi.getFile(examId, documentId).then((blob) => {
-          const url = URL.createObjectURL(new Blob([blob], { type: "application/pdf" }));
-          createdUrl.current = url;
-          return url;
-        });
-        const url = await pdfUrl.current;
-        if (tab) {
-          tab.location.href = `${url}#page=${page}`;
-          say(`Opened page ${page} of the original PDF in a new tab.`);
-        } else {
-          say("Your browser blocked the new tab. Allow pop-ups for this site to view the original PDF.");
-        }
-      } catch {
-        pdfUrl.current = null;
-        tab?.close();
-        say("The original PDF could not be opened right now. Try again, or use Download PDF on the exam page.");
-      }
+    (page: number) => {
+      const target = Math.min(Math.max(1, page), lastPage);
+      setPdfPage(target);
+      setPdfVisible(true);
+      say(`Showing page ${target} of the original PDF.`);
+      // The pane may not exist until this render commits.
+      requestAnimationFrame(() => {
+        pdfPane.current?.scrollIntoView?.({ block: "nearest", behavior: "smooth" });
+        pdfPane.current?.focus({ preventScroll: true });
+      });
     },
-    [documentId, examId, say]
+    [lastPage, say, setPdfVisible]
   );
 
   // ---- derived state ----
@@ -250,7 +258,28 @@ export function DraftWorkspace({ examId, documentId, exam }: DraftWorkspaceProps
   const incompleteReading = unreadPages.length > 0 || draft.unassigned.length > 0;
 
   return (
-    <div className="space-y-6">
+    <div className={pdfOpen ? "grid gap-6 lg:grid-cols-2 lg:items-start" : "max-w-4xl"}>
+      {pdfOpen && (
+        <div className="lg:sticky lg:top-4 lg:order-2">
+          <PdfPreview
+            ref={pdfPane}
+            pdf={pdf}
+            filename={draft.document.filename}
+            page={pdfPage}
+            pageCount={lastPage}
+            onPageChange={(p) => {
+              setPdfPage(p);
+              say(`Page ${p} of the original PDF.`);
+            }}
+            onRetry={retryPdf}
+            onHide={() => {
+              setPdfVisible(false);
+              say("The original PDF is hidden.");
+            }}
+          />
+        </div>
+      )}
+      <div className="min-w-0 space-y-6 lg:order-1">
       <div role="status" aria-live="polite" className="sr-only" data-testid="workspace-announcer">
         {announcement}
       </div>
@@ -280,7 +309,7 @@ export function DraftWorkspace({ examId, documentId, exam }: DraftWorkspaceProps
           </p>
         </Card>
       ) : (
-        <Card className="flex items-start gap-3 border-amber-300 bg-amber-50 p-4 dark:border-amber-800 dark:bg-amber-950/40" role="note">
+        <Card className="flex-row items-start gap-3 border border-amber-300 bg-amber-50 px-4 py-4 text-amber-950 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-100" role="note">
           <FileWarning className="mt-0.5 size-5 shrink-0 text-amber-700 dark:text-amber-300" aria-hidden="true" />
           <div className="space-y-1 text-sm">
             <p className="font-semibold">This is a draft for you to check, not part of the exam.</p>
@@ -381,6 +410,12 @@ export function DraftWorkspace({ examId, documentId, exam }: DraftWorkspaceProps
                 <input type="checkbox" className="size-4" checked={onlyAttention} onChange={(e) => setOnlyAttention(e.target.checked)} />
                 Show only questions that need attention
               </label>
+            )}
+            {!pdfOpen && (
+              <Button variant="outline" size="sm" onClick={() => setPdfVisible(true)}>
+                <FileText className="size-4" aria-hidden="true" />
+                Show original PDF
+              </Button>
             )}
             {!readOnly && (
               <Button
@@ -524,6 +559,7 @@ export function DraftWorkspace({ examId, documentId, exam }: DraftWorkspaceProps
         busy={deleting}
         onConfirm={() => void confirmDelete()}
       />
+      </div>
     </div>
   );
 }
