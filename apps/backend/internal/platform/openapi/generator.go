@@ -360,6 +360,55 @@ func enrichFieldMetadata(prop *SchemaProperty, name string) {
 	}
 }
 
+// mergeProperties brings the documented properties in line with the generated
+// ones, at every depth: new ones are added, removed ones are deleted, and
+// hand-written descriptions and examples are kept.
+func mergeProperties(existing, generated map[string]interface{}) {
+	for name, value := range generated {
+		gen, genOK := value.(map[string]interface{})
+		old, oldOK := existing[name].(map[string]interface{})
+		if !genOK || !oldOK {
+			existing[name] = value
+			continue
+		}
+		mergeProperty(old, gen)
+	}
+	for name := range existing {
+		if _, ok := generated[name]; !ok {
+			delete(existing, name)
+		}
+	}
+}
+
+func mergeProperty(existing, generated map[string]interface{}) {
+	for _, key := range []string{"type", "format", "enum", "nullable"} {
+		if v, ok := generated[key]; ok {
+			existing[key] = v
+		}
+	}
+	for _, key := range []string{"description", "example"} {
+		if v, ok := generated[key]; ok && existing[key] == nil {
+			existing[key] = v
+		}
+	}
+	if items, ok := generated["items"].(map[string]interface{}); ok {
+		if old, ok := existing["items"].(map[string]interface{}); ok && old["$ref"] == nil {
+			mergeProperty(old, items)
+		} else if !ok {
+			existing["items"] = items
+		}
+	}
+	// A generated object without properties says nothing about them, so
+	// hand-written ones stay.
+	if props, ok := generated["properties"].(map[string]interface{}); ok && len(props) > 0 {
+		if old, ok := existing["properties"].(map[string]interface{}); ok {
+			mergeProperties(old, props)
+		} else {
+			existing["properties"] = props
+		}
+	}
+}
+
 // SyncOpenAPISpec synchronizes routes and DTO schemas into openapiPath.
 func SyncOpenAPISpec(routes []*echo.Route, openapiPath string) error {
 	var doc map[string]interface{}
@@ -429,42 +478,7 @@ func SyncOpenAPISpec(routes []*echo.Route, openapiPath string) error {
 			// Merge properties so we keep hand-crafted field descriptions/examples while updating types
 			if existingProps, ok := existing["properties"].(map[string]interface{}); ok {
 				if genProps, ok := parsed["properties"].(map[string]interface{}); ok {
-					// Add or update generated properties
-					for propK, propV := range genProps {
-						if _, has := existingProps[propK]; !has {
-							existingProps[propK] = propV
-						} else {
-							if propMap, ok := propV.(map[string]interface{}); ok {
-								if existingPropMap, ok := existingProps[propK].(map[string]interface{}); ok {
-									if t, ok := propMap["type"]; ok {
-										existingPropMap["type"] = t
-									}
-									if f, ok := propMap["format"]; ok {
-										existingPropMap["format"] = f
-									}
-									if enums, ok := propMap["enum"]; ok {
-										existingPropMap["enum"] = enums
-									}
-									if null, ok := propMap["nullable"]; ok {
-										existingPropMap["nullable"] = null
-									}
-									if desc, ok := propMap["description"]; ok && existingPropMap["description"] == nil {
-										existingPropMap["description"] = desc
-									}
-									if ex, ok := propMap["example"]; ok && existingPropMap["example"] == nil {
-										existingPropMap["example"] = ex
-									}
-								}
-							}
-						}
-					}
-
-					// Remove deprecated properties that no longer exist in Go struct
-					for existK := range existingProps {
-						if _, stillExists := genProps[existK]; !stillExists {
-							delete(existingProps, existK)
-						}
-					}
+					mergeProperties(existingProps, genProps)
 				}
 			}
 		} else {

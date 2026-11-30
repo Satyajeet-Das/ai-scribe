@@ -1919,6 +1919,37 @@
           },
           "user": {
             "$ref": "#/components/schemas/UserResponse",
+            "properties": {
+              "email": {
+                "description": "User email address",
+                "example": "student@university.edu",
+                "type": "string"
+              },
+              "firstName": {
+                "description": "User given name",
+                "example": "Alex",
+                "type": "string"
+              },
+              "id": {
+                "example": "a1b2c3d4-e5f6-7890-abcd-ef1234567890",
+                "format": "uuid",
+                "type": "string"
+              },
+              "lastName": {
+                "description": "User family name",
+                "example": "Rivera",
+                "type": "string"
+              },
+              "role": {
+                "type": "string"
+              },
+              "rollNo": {
+                "description": "Unique student roll number (mandatory when role is STUDENT, e.g. 23CS001)",
+                "example": "23CS001",
+                "nullable": true,
+                "type": "string"
+              }
+            },
             "type": "object"
           }
         },
@@ -1998,6 +2029,37 @@
         "properties": {
           "user": {
             "$ref": "#/components/schemas/UserResponse",
+            "properties": {
+              "email": {
+                "description": "User email address",
+                "example": "student@university.edu",
+                "type": "string"
+              },
+              "firstName": {
+                "description": "User given name",
+                "example": "Alex",
+                "type": "string"
+              },
+              "id": {
+                "example": "a1b2c3d4-e5f6-7890-abcd-ef1234567890",
+                "format": "uuid",
+                "type": "string"
+              },
+              "lastName": {
+                "description": "User family name",
+                "example": "Rivera",
+                "type": "string"
+              },
+              "role": {
+                "type": "string"
+              },
+              "rollNo": {
+                "description": "Unique student roll number (mandatory when role is STUDENT, e.g. 23CS001)",
+                "example": "23CS001",
+                "nullable": true,
+                "type": "string"
+              }
+            },
             "type": "object"
           }
         },
