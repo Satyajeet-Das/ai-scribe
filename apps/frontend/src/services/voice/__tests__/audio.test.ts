@@ -255,6 +255,21 @@ describe("PcmPlayer", () => {
     expect(accepted).toBe(10);
   });
 
+  it("says once, per response, that audio was cut short", async () => {
+    const onTruncated = vi.fn();
+    const player = new PcmPlayer({ onState: () => {}, onTruncated, AudioContextCtor: Ctx, maxSeconds: 1 });
+    await player.unlock();
+    player.begin(R1, FORMAT);
+    for (let seq = 0; seq < 15; seq++) player.push(R1, seq, chunk());
+    // A short chunk that would still fit is not played after the cut.
+    expect(player.push(R1, 15, new Uint8Array(2))).toBe(false);
+    expect(onTruncated).toHaveBeenCalledTimes(1);
+
+    player.begin(R2, FORMAT);
+    expect(player.push(R2, 0, chunk())).toBe(true);
+    expect(onTruncated).toHaveBeenCalledTimes(1);
+  });
+
   it("reports blocked audio under autoplay restrictions and plays on replay once unlocked", async () => {
     FakeAudioContext.initialState = "suspended";
     FakeAudioContext.resumable = false;

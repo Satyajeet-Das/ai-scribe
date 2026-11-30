@@ -10,6 +10,8 @@ export type PlaybackState = "idle" | "playing" | "blocked";
 
 export interface PcmPlayerOptions {
   onState(state: PlaybackState): void;
+  /** A response was longer than may be played; called once for it. */
+  onTruncated?(): void;
   /** Upper bound on audio kept for one response, in seconds. */
   maxSeconds?: number;
   AudioContextCtor?: typeof AudioContext;
@@ -32,6 +34,7 @@ export class PcmPlayer {
   private format: AudioFormat | null = null;
   private nextSeq = 0;
   private ended = false;
+  private truncated = false;
   private nextStart = 0;
   private sources = new Set<AudioBufferSourceNode>();
 
@@ -83,6 +86,7 @@ export class PcmPlayer {
     this.format = format;
     this.nextSeq = 0;
     this.ended = false;
+    this.truncated = false;
     this.clips = [];
     this.clipSeconds = 0;
     this.clipFormat = format;
@@ -101,7 +105,15 @@ export class PcmPlayer {
     const samples = pcm16ToFloat(audio);
     if (samples.length === 0) return true;
     const seconds = samples.length / this.format.sampleRate;
-    if (this.clipSeconds + seconds > this.maxSeconds) return false;
+    // Once over the limit, nothing later is played either: a shorter chunk that
+    // still fitted would leave a silent gap in the middle of a sentence.
+    if (this.truncated || this.clipSeconds + seconds > this.maxSeconds) {
+      if (!this.truncated) {
+        this.truncated = true;
+        this.opts.onTruncated?.();
+      }
+      return false;
+    }
     this.clips.push(samples);
     this.clipSeconds += seconds;
 

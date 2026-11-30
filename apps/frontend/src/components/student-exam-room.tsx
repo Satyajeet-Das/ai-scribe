@@ -516,7 +516,7 @@ export function StudentExamRoom({
                   <span className="sr-only">
                     Question {currentIndex} of {totalQuestions}.{" "}
                   </span>
-                  {activeQuestionText}
+                  <span className="whitespace-pre-line">{activeQuestionText}</span>
                 </h2>
               </CardHeader>
 
@@ -612,7 +612,7 @@ export function StudentExamRoom({
                           >
                             {opt.optionKey}
                           </span>
-                          <span className="flex-1 text-sm sm:text-base leading-snug">
+                          <span className="flex-1 whitespace-pre-line text-sm sm:text-base leading-snug">
                             {opt.optionText}
                           </span>
                         </label>

@@ -295,6 +295,12 @@ export function useVoiceSession(options: UseVoiceSessionOptions): VoiceControlle
 
     const player = deps.createPlayer({
       onState: (speech) => dispatch({ type: "speech", state: speech }),
+      onTruncated: () =>
+        dispatch({
+          type: "notice",
+          tone: "info",
+          text: "This was too long to read aloud in full. The complete text is on the screen.",
+        }),
     });
     playerRef.current = player;
     // This runs inside the click that enabled voice, which is what lets the
