@@ -164,6 +164,23 @@ func (s *ttsStream) Close() error {
 	return nil
 }
 
+// lastSentenceEnd is the end of the last sentence within the first max bytes,
+// or 0. Punctuation ends a sentence only before a space or the end of the text,
+// so "3.14" is never read as two sentences.
+func lastSentenceEnd(text string, max int) int {
+	for i := max - 1; i >= 0; i-- {
+		switch text[i] {
+		case '\n':
+			return i + 1
+		case '.', '?', '!':
+			if i+1 == len(text) || text[i+1] == ' ' || text[i+1] == '\n' {
+				return i + 1
+			}
+		}
+	}
+	return 0
+}
+
 // splitText breaks text into segments of at most max characters, preferring
 // sentence boundaries and falling back to word boundaries.
 func splitText(text string, max int) []string {
@@ -171,7 +188,7 @@ func splitText(text string, max int) []string {
 	var out []string
 	for len(text) > max {
 		// end is exclusive: the segment is text[:end].
-		end := strings.LastIndexAny(text[:max], ".?!\n") + 1
+		end := lastSentenceEnd(text, max)
 		if end < max/2 {
 			end = strings.LastIndexByte(text[:max], ' ') + 1
 		}
