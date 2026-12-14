@@ -419,7 +419,7 @@ describe("an answer changed somewhere else", () => {
   });
 
   const changed = () =>
-    Object.assign(new ApiError("changed"), { status: 409, code: "ANSWER_CHANGED" });
+    Object.assign(new ApiError("changed", 409), { status: 409, code: "ANSWER_CHANGED" });
   const savedEssay: Answer = {
     id: "ans-1",
     sessionId: "sess-1",
