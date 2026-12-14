@@ -773,6 +773,11 @@
           "description": {
             "type": "string"
           },
+          "disconnectGraceSeconds": {
+            "maximum": 3600,
+            "minimum": 0,
+            "type": "integer"
+          },
           "durationMins": {
             "description": "Duration of the exam in minutes",
             "example": 60,
@@ -1828,6 +1833,9 @@
           "description": {
             "type": "string"
           },
+          "disconnectGraceSeconds": {
+            "type": "integer"
+          },
           "durationMins": {
             "description": "Duration of the exam in minutes",
             "example": 60,
@@ -2182,6 +2190,11 @@
       },
       "SessionResponse": {
         "properties": {
+          "allowanceRemainingSeconds": {
+            "format": "int64",
+            "nullable": true,
+            "type": "integer"
+          },
           "assignmentId": {
             "example": "a1b2c3d4-e5f6-7890-abcd-ef1234567890",
             "format": "uuid",
@@ -2207,10 +2220,16 @@
             "format": "uuid",
             "type": "string"
           },
+          "extraSeconds": {
+            "type": "integer"
+          },
           "id": {
             "example": "a1b2c3d4-e5f6-7890-abcd-ef1234567890",
             "format": "uuid",
             "type": "string"
+          },
+          "paused": {
+            "type": "boolean"
           },
           "remainingSeconds": {
             "format": "int64",
@@ -2585,6 +2604,12 @@
             "nullable": true,
             "type": "string"
           },
+          "disconnectGraceSeconds": {
+            "maximum": 3600,
+            "minimum": 0,
+            "nullable": true,
+            "type": "integer"
+          },
           "durationMins": {
             "description": "Duration of the exam in minutes",
             "example": 60,
@@ -2743,6 +2768,82 @@
   },
   "openapi": "3.0.2",
   "paths": {
+    "/api/v1/admin/users": {
+      "post": {
+        "description": "Administrator only. The only way to create a PROCTOR or ADMIN account.",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "properties": {
+                  "email": {
+                    "format": "email",
+                    "type": "string"
+                  },
+                  "firstName": {
+                    "type": "string"
+                  },
+                  "lastName": {
+                    "type": "string"
+                  },
+                  "password": {
+                    "minLength": 8,
+                    "type": "string"
+                  },
+                  "role": {
+                    "enum": [
+                      "STUDENT",
+                      "TEACHER",
+                      "PROCTOR",
+                      "ADMIN"
+                    ],
+                    "type": "string"
+                  },
+                  "rollNo": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "email",
+                  "password",
+                  "firstName",
+                  "lastName",
+                  "role"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Successful operation"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "Create an account with any role",
+        "tags": [
+          "Auth"
+        ]
+      }
+    },
     "/api/v1/assignments": {
       "get": {
         "description": "Students see their assigned exams; teachers/admins can filter by student or exam.",
@@ -3283,7 +3384,7 @@
     },
     "/api/v1/auth/register": {
       "post": {
-        "description": "Registers a new user account with role TEACHER, STUDENT, or PROCTOR. For students, rollNo is mandatory.",
+        "description": "Registers a new user account with role TEACHER or STUDENT. For students, rollNo is mandatory.",
         "requestBody": {
           "content": {
             "application/json": {
@@ -4938,6 +5039,158 @@
         ]
       }
     },
+    "/api/v1/exams/{exam_id}/proctors": {
+      "get": {
+        "description": "Automatically generated operation for GET /api/v1/exams/{exam_id}/proctors",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "exam_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful operation"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "GET /api/v1/exams/{exam_id}/proctors",
+        "tags": [
+          "Monitoring"
+        ]
+      },
+      "post": {
+        "description": "Exam owner or administrator. The account must have the PROCTOR role.",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "exam_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "properties": {
+                  "email": {
+                    "format": "email",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "email"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Successful operation"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "Assign a proctor to an exam",
+        "tags": [
+          "Monitoring"
+        ]
+      }
+    },
+    "/api/v1/exams/{exam_id}/proctors/{proctor_id}": {
+      "delete": {
+        "description": "Automatically generated operation for DELETE /api/v1/exams/{exam_id}/proctors/{proctor_id}",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "exam_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "proctor_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful operation"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "DELETE /api/v1/exams/{exam_id}/proctors/{proctor_id}",
+        "tags": [
+          "Monitoring"
+        ]
+      }
+    },
     "/api/v1/exams/{exam_id}/questions": {
       "get": {
         "description": "Automatically generated operation for GET /api/v1/exams/{exam_id}/questions",
@@ -5974,6 +6227,313 @@
         ]
       }
     },
+    "/api/v1/monitoring/alerts": {
+      "get": {
+        "description": "Automatically generated operation for GET /api/v1/monitoring/alerts",
+        "responses": {
+          "200": {
+            "description": "Successful operation"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "GET /api/v1/monitoring/alerts",
+        "tags": [
+          "Monitoring"
+        ]
+      }
+    },
+    "/api/v1/monitoring/alerts/{id}/acknowledge": {
+      "post": {
+        "description": "Optionally with a note.",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "properties": {
+                  "note": {
+                    "maxLength": 500,
+                    "type": "string"
+                  }
+                },
+                "type": "object"
+              }
+            }
+          },
+          "required": false
+        },
+        "responses": {
+          "201": {
+            "description": "Successful operation"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "Acknowledge an alert",
+        "tags": [
+          "Monitoring"
+        ]
+      }
+    },
+    "/api/v1/monitoring/exams": {
+      "get": {
+        "description": "Automatically generated operation for GET /api/v1/monitoring/exams",
+        "responses": {
+          "200": {
+            "description": "Successful operation"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "GET /api/v1/monitoring/exams",
+        "tags": [
+          "Monitoring"
+        ]
+      }
+    },
+    "/api/v1/monitoring/exams/{exam_id}/sessions": {
+      "get": {
+        "description": "Automatically generated operation for GET /api/v1/monitoring/exams/{exam_id}/sessions",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "exam_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful operation"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "GET /api/v1/monitoring/exams/{exam_id}/sessions",
+        "tags": [
+          "Monitoring"
+        ]
+      }
+    },
+    "/api/v1/monitoring/sessions/{id}": {
+      "get": {
+        "description": "Automatically generated operation for GET /api/v1/monitoring/sessions/{id}",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Successful operation"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "GET /api/v1/monitoring/sessions/{id}",
+        "tags": [
+          "Monitoring"
+        ]
+      }
+    },
+    "/api/v1/monitoring/sessions/{id}/extra-time": {
+      "post": {
+        "description": "Audited. Repeating a requestId adds no more time. A session whose time has run out is not revived.",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "properties": {
+                  "minutes": {
+                    "minimum": 1,
+                    "type": "integer"
+                  },
+                  "reason": {
+                    "maxLength": 500,
+                    "minLength": 3,
+                    "type": "string"
+                  },
+                  "requestId": {
+                    "format": "uuid",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "minutes",
+                  "reason",
+                  "requestId"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "201": {
+            "description": "Successful operation"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "Add time to a running session",
+        "tags": [
+          "Monitoring"
+        ]
+      }
+    },
+    "/api/v1/monitoring/summary": {
+      "get": {
+        "description": "Automatically generated operation for GET /api/v1/monitoring/summary",
+        "responses": {
+          "200": {
+            "description": "Successful operation"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "GET /api/v1/monitoring/summary",
+        "tags": [
+          "Monitoring"
+        ]
+      }
+    },
     "/api/v1/questions/{id}": {
       "delete": {
         "parameters": [
@@ -6620,6 +7180,78 @@
           }
         ],
         "summary": "GET /api/v1/sessions/{id}/current-question",
+        "tags": [
+          "Sessions"
+        ]
+      }
+    },
+    "/api/v1/sessions/{id}/heartbeat": {
+      "post": {
+        "description": "Keeps a student's clock running. A gap longer than the server's threshold pauses the clock, up to the exam's allowance.",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "properties": {
+                  "clientId": {
+                    "description": "Identifies the browser tab; keep it across reloads.",
+                    "maxLength": 64,
+                    "type": "string"
+                  },
+                  "signals": {
+                    "items": {
+                      "enum": [
+                        "tab_hidden",
+                        "tab_visible",
+                        "online",
+                        "offline"
+                      ],
+                      "type": "string"
+                    },
+                    "maxItems": 20,
+                    "type": "array"
+                  }
+                },
+                "type": "object"
+              }
+            }
+          },
+          "required": false
+        },
+        "responses": {
+          "201": {
+            "description": "Successful operation"
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthorized"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        },
+        "security": [
+          {
+            "bearerAuth": []
+          }
+        ],
+        "summary": "Report that the exam room is connected",
         "tags": [
           "Sessions"
         ]

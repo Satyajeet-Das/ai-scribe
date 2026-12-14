@@ -22,6 +22,7 @@ type Config struct {
 	Voice         VoiceConfig          `koanf:"voice"`
 	Recording     RecordingConfig      `koanf:"recording"`
 	Documents     DocumentsConfig      `koanf:"documents"`
+	Monitoring    MonitoringConfig     `koanf:"monitoring"`
 	Observability *ObservabilityConfig `koanf:"observability"`
 }
 
@@ -148,6 +149,12 @@ func LoadConfig() (*Config, error) {
 	if err := mainConfig.Documents.ValidateForEnvironment(mainConfig.Primary.Env); err != nil {
 		logger.Error().Err(err).Msg("invalid documents config for this environment")
 		return nil, fmt.Errorf("validating documents config: %w", err)
+	}
+
+	mainConfig.Monitoring.ApplyDefaults()
+	if err := mainConfig.Monitoring.Validate(); err != nil {
+		logger.Error().Err(err).Msg("invalid monitoring config")
+		return nil, fmt.Errorf("validating monitoring config: %w", err)
 	}
 
 	if mainConfig.Observability == nil {

@@ -35,6 +35,9 @@ type Exam struct {
 	Subject      string     `json:"subject" db:"subject"`
 	Description  string     `json:"description" db:"description"`
 	DurationMins int        `json:"durationMins" db:"duration_mins"`
+	// DisconnectGraceSeconds is the total disconnected time that pauses a
+	// student's clock. Zero keeps wall-clock time.
+	DisconnectGraceSeconds int `json:"disconnectGraceSeconds" db:"disconnect_grace_seconds"`
 	Status       Status     `json:"status" db:"status"`
 	CreatedBy    uuid.UUID  `json:"createdBy" db:"created_by"`
 	PublishedAt   *time.Time `json:"publishedAt,omitempty" db:"published_at"`

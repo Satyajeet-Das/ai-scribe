@@ -258,6 +258,9 @@ type ReadyPayload struct {
 type SessionState struct {
 	Status           session.Status                   `json:"status"`
 	RemainingSeconds *int64                           `json:"remainingSeconds,omitempty"`
+	// Reason is set when the server sends the state unasked, to say what
+	// changed, e.g. "time_extended".
+	Reason string `json:"reason,omitempty"`
 	Question         *session.StudentQuestionResponse `json:"question,omitempty"`
 }
 

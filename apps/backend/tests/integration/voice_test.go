@@ -120,7 +120,7 @@ func TestVoice_EndToEndAgainstRealServices(t *testing.T) {
 	assignmentSvc := assignment.NewService(assignmentRepo, examSvc, userRepo, &l)
 	txMgr := &dbTxManager{pool: testDB.Pool}
 	questionSvc := question.NewService(questionRepo, examSvc, txMgr, &l)
-	sessionSvc := session.NewService(sessionRepo, assignmentSvc, examSvc, questionSvc, session.NewRedisCache(redisClient), txMgr, &mockTaskEnqueuer{}, &l)
+	sessionSvc := session.NewService(sessionRepo, assignmentSvc, examSvc, questionSvc, session.NewRedisCache(redisClient), txMgr, &l)
 	answerSvc := answer.NewService(answerRepo, sessionSvc, questionSvc, &l)
 
 	// --- seed -------------------------------------------------------------

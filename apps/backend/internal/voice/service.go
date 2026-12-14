@@ -59,6 +59,8 @@ type Deps struct {
 	Classifier     intent.Classifier
 	// Recorder, when set, retains the audio of answer-mode utterances.
 	Recorder Recorder
+	// Observer, when set, is told of connections and speech failures.
+	Observer session.Observer
 	Metrics  *Metrics
 	Logger   *zerolog.Logger
 }
@@ -148,6 +150,22 @@ func (s *Service) untrack(c *conversation) {
 	s.liveMu.Unlock()
 }
 
+// SessionChanged tells the voice connection of a session, if this process has
+// one, that its time changed, so the student hears of it. It never blocks. A
+// connection on another instance picks the change up at its next check.
+func (s *Service) SessionChanged(sessionID uuid.UUID, reason string) {
+	s.liveMu.Lock()
+	c := s.live[sessionID]
+	s.liveMu.Unlock()
+	if c == nil {
+		return
+	}
+	select {
+	case c.changed <- reason:
+	default:
+	}
+}
+
 // RegisterRoutes mounts the WebSocket endpoint. It is deliberately not placed
 // behind the bearer-header middleware: browsers cannot set that header on a
 // WebSocket, so the handler authenticates the upgrade itself.
@@ -228,6 +246,13 @@ func (s *Service) Connect(c echo.Context) error {
 		if errors.Is(err, session.ErrSessionNotFound) {
 			return httperrs.NewNotFoundError("session not found", true, nil)
 		}
+		if errors.Is(err, session.ErrUnauthorizedStudent) {
+			s.reject("forbidden")
+			log.Warn().Str("event", "voice.rejected").Str("reason", "not_owner").
+				Str("session_id", sessionID.String()).Str("user_id", identity.UserID.String()).
+				Msg("voice connection rejected")
+			return httperrs.NewForbiddenError("Forbidden: only the assigned student can access this session", false)
+		}
 		log.Error().Err(err).Str("event", "voice.rejected").Str("session_id", sessionID.String()).Msg("session lookup failed")
 		return echo.NewHTTPError(http.StatusServiceUnavailable, "Service temporarily unavailable")
 	}
@@ -290,6 +315,7 @@ func (s *Service) Connect(c echo.Context) error {
 	if replaced != nil {
 		// The newest connection wins; the displaced one is told why.
 		replaced.Close(CloseReplaced, "replaced")
+		conv.observe(session.ObservedVoiceReplaced, nil)
 	}
 	conv.resumed = s.markSeen(sessionID) || replaced != nil
 	if conv.resumed {

@@ -58,7 +58,7 @@ func setupNavTest() (*mockSessionRepo, *mockExamReader, *mockQuestionReader, *mo
 	cache := newMockCache()
 	_ = cache.SetState(context.Background(), sessID, sess, time.Hour)
 
-	svc := NewService(repo, nil, examReader, questionReader, cache, &mockTxManager{}, &mockTaskEnqueuer{}, &logger)
+	svc := NewService(repo, nil, examReader, questionReader, cache, &mockTxManager{}, &logger)
 	return repo, examReader, questionReader, cache, svc, sessID, studentID
 }
 

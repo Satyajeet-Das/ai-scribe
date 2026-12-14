@@ -123,6 +123,7 @@ func (s *examService) CreateExam(ctx context.Context, req CreateExamRequest, cal
 		Subject:      req.Subject,
 		Description:  req.Description,
 		DurationMins: req.DurationMins,
+		DisconnectGraceSeconds: req.DisconnectGraceSeconds,
 		Status:       StatusDraft,
 		CreatedBy:    caller.ID,
 	}
@@ -167,6 +168,9 @@ func (s *examService) UpdateExam(ctx context.Context, id uuid.UUID, req UpdateEx
 		if req.DurationMins != nil && *req.DurationMins != existing.DurationMins {
 			return nil, ErrPublishedStructuralChange
 		}
+		if req.DisconnectGraceSeconds != nil && *req.DisconnectGraceSeconds != existing.DisconnectGraceSeconds {
+			return nil, ErrPublishedStructuralChange
+		}
 	} else if existing.Status != StatusDraft {
 		return nil, ErrExamNotDraft
 	}
@@ -182,6 +186,9 @@ func (s *examService) UpdateExam(ctx context.Context, id uuid.UUID, req UpdateEx
 	}
 	if req.DurationMins != nil {
 		existing.DurationMins = *req.DurationMins
+	}
+	if req.DisconnectGraceSeconds != nil {
+		existing.DisconnectGraceSeconds = *req.DisconnectGraceSeconds
 	}
 
 	if err := s.repo.Update(ctx, existing); err != nil {

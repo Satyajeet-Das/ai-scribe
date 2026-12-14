@@ -252,7 +252,7 @@ func (c *conversation) transcribe(t *turn, format speech.AudioFormat) (string, b
 		case errors.Is(err, speech.ErrBusy), errors.Is(err, speech.ErrRateLimited):
 			code = CodeProviderBusy
 		}
-		m.Inc(MetricProviderErrors, "stt", code)
+		c.speechFailed("stt", code)
 		c.log.Error().Err(err).Str("event", "voice.stt_open_failed").Str("request_id", t.requestID).Msg("could not open recognition stream")
 		c.failTurn(t, code, "speech recognition is unavailable, please try again", retryable)
 		return "", false
@@ -316,7 +316,7 @@ func (c *conversation) transcribe(t *turn, format speech.AudioFormat) (string, b
 			if errors.Is(context.Cause(recvCtx), errSTTTimeout) {
 				code, message = CodeSTTTimeout, "speech recognition timed out, please try again"
 			}
-			m.Inc(MetricProviderErrors, "stt", code)
+			c.speechFailed("stt", code)
 			c.log.Error().Err(err).Str("event", "voice.stt_failed").Str("code", code).Str("request_id", t.requestID).Msg("recognition stream failed")
 			c.failTurn(t, code, message, true)
 			return "", false
@@ -341,7 +341,7 @@ func (c *conversation) transcribe(t *turn, format speech.AudioFormat) (string, b
 		if t.ctx.Err() != nil {
 			return "", false
 		}
-		m.Inc(MetricProviderErrors, "stt", "closed_early")
+		c.speechFailed("stt", "closed_early")
 		c.failTurn(t, CodeSTTFailed, "speech recognition ended unexpectedly, please try again", true)
 		return "", false
 	}
@@ -349,7 +349,7 @@ func (c *conversation) transcribe(t *turn, format speech.AudioFormat) (string, b
 		if t.ctx.Err() != nil {
 			return "", false
 		}
-		m.Inc(MetricProviderErrors, "stt", CodeSTTFailed)
+		c.speechFailed("stt", CodeSTTFailed)
 		c.failTurn(t, CodeSTTFailed, "speech recognition failed, please try again", true)
 		return "", false
 	}
@@ -424,7 +424,7 @@ func (c *conversation) speak(t *turn, responseID uuid.UUID, text string) {
 		case errors.Is(cause, errBargeIn):
 			return "barge_in", ""
 		case errors.Is(cause, context.DeadlineExceeded):
-			m.Inc(MetricProviderErrors, "tts", "timeout")
+			c.speechFailed("tts", "timeout")
 			return "error", CodeTTSFailed
 		default:
 			return "cancelled", ""
@@ -445,7 +445,7 @@ func (c *conversation) speak(t *turn, responseID uuid.UUID, text string) {
 		case errors.Is(err, speech.ErrBusy), errors.Is(err, speech.ErrRateLimited):
 			code = CodeProviderBusy
 		}
-		m.Inc(MetricProviderErrors, "tts", code)
+		c.speechFailed("tts", code)
 		c.log.Error().Err(err).Str("event", "voice.tts_failed").Str("request_id", t.requestID).Msg("speech synthesis failed")
 		// The text response was already delivered, so the student is not left
 		// without an answer; only the audio is missing.
@@ -485,7 +485,7 @@ func (c *conversation) speak(t *turn, responseID uuid.UUID, text string) {
 				end(reason, code)
 			case errors.Is(err, ws.ErrClosed):
 			default:
-				m.Inc(MetricProviderErrors, "tts", CodeTTSFailed)
+				c.speechFailed("tts", CodeTTSFailed)
 				c.log.Error().Err(err).Str("event", "voice.tts_failed").Str("request_id", t.requestID).Msg("speech synthesis stream failed")
 				end("error", CodeTTSFailed)
 			}

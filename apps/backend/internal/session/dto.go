@@ -40,20 +40,29 @@ type SessionResponse struct {
 	SubmittedAt      *time.Time `json:"submittedAt,omitempty"`
 	DurationMins     int        `json:"durationMins,omitempty"`
 	RemainingSeconds *int64     `json:"remainingSeconds,omitempty"`
+	// Paused is true while the student counts as disconnected.
+	Paused                    bool   `json:"paused,omitempty"`
+	ExtraSeconds              int    `json:"extraSeconds,omitempty"`
+	AllowanceRemainingSeconds *int64 `json:"allowanceRemainingSeconds,omitempty"`
 	CreatedAt        time.Time  `json:"createdAt"`
 	UpdatedAt        time.Time  `json:"updatedAt"`
 }
 
 func ToSessionResponse(s *Session, durationMins int) SessionResponse {
-	var remainingSecs *int64
+	var remainingSecs, allowanceSecs *int64
+	paused := false
 	if s.Status == StatusInProgress && durationMins > 0 {
-		totalAllowed := time.Duration(durationMins) * time.Minute
-		elapsed := time.Since(s.StartedAt)
-		rem := int64((totalAllowed - elapsed).Seconds())
-		if rem < 0 {
-			rem = 0
+		clock := s.Clock
+		if clock == nil {
+			wall := ClockAt(s, durationMins, ClockPolicy{}, time.Now())
+			clock = &wall
 		}
+		rem := int64(clock.Remaining.Seconds())
 		remainingSecs = &rem
+		paused = clock.Paused
+		if left := int64(clock.AllowanceLeft.Seconds()); left > 0 || clock.Offline > 0 {
+			allowanceSecs = &left
+		}
 	}
 
 	var currentQID *uuid.UUID
@@ -72,9 +81,31 @@ func ToSessionResponse(s *Session, durationMins int) SessionResponse {
 		SubmittedAt:       s.SubmittedAt,
 		DurationMins:      durationMins,
 		RemainingSeconds:  remainingSecs,
+		Paused:                    paused,
+		ExtraSeconds:              s.ExtraSeconds,
+		AllowanceRemainingSeconds: allowanceSecs,
 		CreatedAt:         s.CreatedAt,
 		UpdatedAt:         s.UpdatedAt,
 	}
+}
+
+// HeartbeatRequest is the exam room saying it is connected.
+type HeartbeatRequest struct {
+	ClientID string   `json:"clientId" validate:"max=64"`
+	Signals  []string `json:"signals,omitempty" validate:"max=20"`
+}
+
+func (r *HeartbeatRequest) Validate() error {
+	return validate.Struct(r)
+}
+
+// HeartbeatResponse is the student's time, as the server has it.
+type HeartbeatResponse struct {
+	SessionResponse
+	DisconnectCount int `json:"disconnectCount"`
+	OfflineSeconds  int `json:"offlineSeconds"`
+	// IntervalSeconds is how often the next heartbeats are expected.
+	IntervalSeconds int `json:"intervalSeconds"`
 }
 
 type SubmitSessionResponse struct {

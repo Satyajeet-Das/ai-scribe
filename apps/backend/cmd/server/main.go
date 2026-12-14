@@ -19,6 +19,7 @@ import (
 	"github.com/Satyajeet-Das/ai-scribe/internal/document"
 	"github.com/Satyajeet-Das/ai-scribe/internal/exam"
 	"github.com/Satyajeet-Das/ai-scribe/internal/grading"
+	"github.com/Satyajeet-Das/ai-scribe/internal/monitoring"
 	"github.com/Satyajeet-Das/ai-scribe/internal/platform/audiostore"
 	platformauth "github.com/Satyajeet-Das/ai-scribe/internal/platform/auth"
 	jwtadapter "github.com/Satyajeet-Das/ai-scribe/internal/platform/auth/adapters/jwt"
@@ -120,8 +121,31 @@ func main() {
 
 	sessionRepo := session.NewRepository(db.Pool)
 	sessionCache := session.NewRedisCache(redisClient)
-	sessionService := session.NewService(sessionRepo, assignmentService, examService, questionService, sessionCache, db, jobService, &log)
+	sessionService := session.NewService(sessionRepo, assignmentService, examService, questionService, sessionCache, db, &log)
+	session.Configure(sessionService, session.Options{
+		DisconnectAfter:   cfg.Monitoring.DisconnectAfter,
+		MaxTotalExtension: time.Duration(cfg.Monitoring.MaxTotalMinutes) * time.Minute,
+	})
 	sessionHandler := session.NewHandler(sessionService)
+
+	// Staff monitoring of exams in progress. It is told what happens to every
+	// session, so it is wired before anything can change one.
+	var voiceService *voice.Service
+	monitoringService := monitoring.NewService(monitoring.NewRepository(db.Pool), examService, userRepo, sessionService,
+		monitoring.Options{
+			Thresholds: monitoring.Thresholds{
+				Disconnects:      cfg.Monitoring.Alerts.Disconnects,
+				LongOffline:      cfg.Monitoring.Alerts.LongOffline,
+				AllowancePercent: cfg.Monitoring.Alerts.AllowancePercent,
+				SpeechFailures:   cfg.Monitoring.Alerts.VoiceFailures,
+				SpeechWindow:     cfg.Monitoring.Alerts.VoiceWindow,
+			},
+			DisconnectAfter:  cfg.Monitoring.DisconnectAfter,
+			MaxExtension:     time.Duration(cfg.Monitoring.MaxExtensionMinutes) * time.Minute,
+			VoiceConnections: func() int { return voiceService.ActiveConnections() },
+		}, &log)
+	session.Observe(sessionService, monitoringService)
+	monitoringHandler := monitoring.NewHandler(monitoringService)
 
 	// Exam document ingestion: upload a PDF, extract draft questions, review,
 	// approve. Off unless enabled. It is wired before the job workers start, so
@@ -159,7 +183,7 @@ func main() {
 		}
 	}
 
-	jobService.InitHandlers(cfg, &log, sessionService)
+	jobService.InitHandlers(cfg, &log)
 	go func() {
 		if err := jobService.Start(); err != nil {
 			log.Error().Err(err).Msg("background job worker failed to start")
@@ -248,7 +272,7 @@ func main() {
 	if len(voiceOrigins) == 0 {
 		voiceOrigins = cfg.Server.CORSAllowedOrigins
 	}
-	voiceService := voice.NewService(voice.Deps{
+	voiceService = voice.NewService(voice.Deps{
 		Config:         cfg.Voice,
 		AllowedOrigins: voiceOrigins,
 		Auth:           authProvider,
@@ -258,11 +282,30 @@ func main() {
 		TTS:            voiceProviders.TTS,
 		Classifier:     voiceProviders.Classifier,
 		Recorder:       voiceRecorder,
+		Observer:       monitoringService,
 		Metrics:        voice.NewMetrics(loggerService.GetApplication()),
 		Logger:         &log,
 	})
 	// A submit or expiry ends that session's voice connection straight away.
 	session.NotifyOnEnd(sessionService, voiceService)
+	// Added time reaches the student at once.
+	session.NotifyOnChange(sessionService, voiceService)
+
+	// Before any request is served: give back time lost while the service was
+	// down, then keep watching for silent and overdue sessions.
+	recoverCtx, recoverCancel := context.WithTimeout(context.Background(), 30*time.Second)
+	if err := sessionService.RecoverFromOutage(recoverCtx); err != nil {
+		log.Error().Err(err).Msg("could not check for time lost to a service outage")
+	}
+	recoverCancel()
+	sweeperCtx, stopSweeper := context.WithCancel(context.Background())
+	sweeperDone := make(chan struct{})
+	go func() {
+		defer close(sweeperDone)
+		session.RunSweeper(sweeperCtx, sessionService, cfg.Monitoring.SweepInterval, func(err error) {
+			log.Warn().Err(err).Msg("session sweep failed")
+		})
+	}()
 	log.Info().
 		Bool("enabled", cfg.Voice.Enabled).
 		Str("stt", voiceProviders.STT.Name()).
@@ -289,12 +332,18 @@ func main() {
 
 	v1 := router.Group("/api/v1")
 	authHandler.RegisterRoutes(v1, authMiddleware.RequireAuth, loginRateLimiter)
+	authHandler.RegisterAdminRoutes(v1, authMiddleware.RequireAuth, authMiddleware.RequireRole(platformauth.RoleAdmin))
 	studentHandler.RegisterRoutes(v1, authMiddleware.RequireAuth, authMiddleware.RequireRole(platformauth.RoleTeacher, platformauth.RoleAdmin))
 	studentHandler.RegisterRoutes(router.Group(""), authMiddleware.RequireAuth, authMiddleware.RequireRole(platformauth.RoleTeacher, platformauth.RoleAdmin))
 	examHandler.RegisterRoutes(v1, authMiddleware.RequireAuth, authMiddleware.RequireRole(platformauth.RoleTeacher, platformauth.RoleAdmin))
 	questionHandler.RegisterRoutes(v1, authMiddleware.RequireAuth)
 	assignmentHandler.RegisterRoutes(v1, authMiddleware.RequireAuth)
+	// Several tabs and retries fit well within this; a runaway client does not.
+	sessionHandler.WithHeartbeat(cfg.Monitoring.HeartbeatInterval,
+		middlewares.RateLimit.WithRedis(redisClient, &log).LimitPerUser(30, time.Minute))
 	sessionHandler.RegisterRoutes(v1, authMiddleware.RequireAuth)
+	monitoringHandler.RegisterRoutes(v1, authMiddleware.RequireAuth,
+		authMiddleware.RequireRole(platformauth.RoleTeacher, platformauth.RoleProctor, platformauth.RoleAdmin))
 	answerHandler.RegisterRoutes(v1, authMiddleware.RequireAuth)
 	// Each press of Play fetches a recording once, so 60 a minute per reviewer
 	// is generous for real use and stops anything scripted from bulk-copying audio.
@@ -356,6 +405,13 @@ func main() {
 
 	if err := srv.Shutdown(shutdownCtx); err != nil {
 		log.Fatal().Err(err).Msg("server forced to shutdown")
+	}
+
+	stopSweeper()
+	select {
+	case <-sweeperDone:
+	case <-shutdownCtx.Done():
+		log.Warn().Msg("session sweep did not stop in time")
 	}
 
 	// Let a cleanup run in progress stop between steps rather than mid-delete.

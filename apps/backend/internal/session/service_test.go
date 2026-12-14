@@ -19,6 +19,7 @@ import (
 
 type mockSessionRepo struct {
 	sessions map[uuid.UUID]*Session
+	grants   map[uuid.UUID]Extension
 }
 
 func newMockSessionRepo() *mockSessionRepo {
@@ -77,9 +78,13 @@ func (m *mockSessionRepo) Submit(ctx context.Context, id uuid.UUID, submittedAt 
 	return ErrSessionNotFound
 }
 
-func (m *mockSessionRepo) Expire(ctx context.Context, id uuid.UUID) error {
+func (m *mockSessionRepo) Expire(ctx context.Context, id uuid.UUID, reason string) error {
 	if s, ok := m.sessions[id]; ok {
+		if s.Status != StatusInProgress {
+			return ErrSessionNotInProgress
+		}
 		s.Status = StatusExpired
+		s.EndReason = reason
 		return nil
 	}
 	return ErrSessionNotFound
@@ -173,12 +178,6 @@ func (m *mockTxManager) WithTx(ctx context.Context, fn func(tx database.DBTX) er
 	return fn(nil)
 }
 
-type mockTaskEnqueuer struct{}
-
-func (m *mockTaskEnqueuer) EnqueueExpireSessionTask(sessionID uuid.UUID, delay time.Duration) error {
-	return nil
-}
-
 func TestSessionService_StartSession(t *testing.T) {
 	repo := newMockSessionRepo()
 	logger := zerolog.Nop()
@@ -213,7 +212,7 @@ func TestSessionService_StartSession(t *testing.T) {
 		},
 	}
 
-	svc := NewService(repo, asgnReader, examReader, questionReader, newMockCache(), &mockTxManager{}, &mockTaskEnqueuer{}, &logger)
+	svc := NewService(repo, asgnReader, examReader, questionReader, newMockCache(), &mockTxManager{}, &logger)
 	ctx := context.Background()
 
 	// 1. Starting valid session succeeds
@@ -316,7 +315,7 @@ func TestSessionService_SubmitSession(t *testing.T) {
 
 	questionReader := &mockQuestionReader{}
 
-	svc := NewService(repo, nil, examReader, questionReader, cache, &mockTxManager{}, &mockTaskEnqueuer{}, &logger)
+	svc := NewService(repo, nil, examReader, questionReader, cache, &mockTxManager{}, &logger)
 	ended := &recordingNotifier{}
 	NotifyOnEnd(svc, ended)
 	ctx := context.Background()
@@ -359,7 +358,7 @@ func TestSessionService_ListSessions(t *testing.T) {
 		StartedAt: time.Now().UTC().Add(-2 * time.Hour),
 	}
 
-	svc := NewService(repo, nil, nil, nil, newMockCache(), &mockTxManager{}, &mockTaskEnqueuer{}, &logger)
+	svc := NewService(repo, nil, nil, nil, newMockCache(), &mockTxManager{}, &logger)
 	ctx := context.Background()
 
 	sessions, total, err := svc.ListSessions(ctx, studentID, 10, 0)

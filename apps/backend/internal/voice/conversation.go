@@ -81,6 +81,10 @@ type conversation struct {
 	// recheck asks the watchdog to re-read the session now: it has just been
 	// submitted or expired elsewhere.
 	recheck chan struct{}
+	// changed says why the session's time changed, so the client can be sent
+	// the new state.
+	changed chan string
+	examID  uuid.UUID
 
 	// dialogMu serializes interpretation and execution of intents, so two
 	// turns can never act on the exam concurrently from one connection.
@@ -175,6 +179,8 @@ func newConversation(s *Service, conn *ws.Conn, identity *platformauth.Authentic
 		seen:      make(map[string]struct{}, recentRequestIDs),
 		wake:      make(chan struct{}, 1),
 		recheck:   make(chan struct{}, 1),
+		changed:   make(chan string, 1),
+		examID:    sess.ExamID,
 		completed: make(map[string]ActionResultPayload),
 		log: s.Logger.With().
 			Str("connection_id", id).
@@ -184,9 +190,7 @@ func newConversation(s *Service, conn *ws.Conn, identity *platformauth.Authentic
 			Logger(),
 	}
 	c.authExpiresAt = identity.ExpiresAt
-	if durationMins > 0 {
-		c.sessionDeadline = sess.StartedAt.Add(time.Duration(durationMins) * time.Minute)
-	}
+	c.sessionDeadline = session.DeadlineOf(sess, durationMins)
 	return c
 }
 
@@ -202,6 +206,7 @@ func (c *conversation) run(parent context.Context) {
 	c.log.Info().Str("event", "voice.connected").Bool("resumed", c.resumed).Msg("voice connection opened")
 
 	c.sendReady()
+	c.observe(session.ObservedVoiceConnected, map[string]any{"resumed": c.resumed})
 
 	c.wg.Add(1)
 	go func() {
@@ -232,6 +237,23 @@ func (c *conversation) run(parent context.Context) {
 		Bool("local", info.Local).
 		Dur("duration", c.svc.now().Sub(c.startedAt)).
 		Msg("voice connection closed")
+	c.observe(session.ObservedVoiceDisconnected, map[string]any{"reason": info.Reason})
+}
+
+// observe reports something technical about this connection.
+func (c *conversation) observe(kind session.ObservationKind, details map[string]any) {
+	if c.svc.Observer == nil {
+		return
+	}
+	c.svc.Observer.SessionObserved(context.Background(), session.Observation{
+		Kind: kind, SessionID: c.sessionID, ExamID: c.examID, Details: details,
+	})
+}
+
+// speechFailed counts and reports a failure of speech recognition or synthesis.
+func (c *conversation) speechFailed(provider, code string) {
+	c.svc.Metrics.Inc(MetricProviderErrors, provider, code)
+	c.observe(session.ObservedSpeechFailed, map[string]any{"provider": provider, "code": code})
 }
 
 // ---------------------------------------------------------------------------
@@ -396,6 +418,14 @@ func (c *conversation) watch() {
 				return
 			}
 			continue
+		case reason := <-c.changed:
+			timer.Stop()
+			nextCheck = c.svc.now().Add(c.svc.recheckInterval)
+			if !c.revalidate() {
+				return
+			}
+			c.sendChangedState(reason)
+			continue
 		case <-timer.C:
 		}
 
@@ -436,7 +466,7 @@ func (c *conversation) revalidate() bool {
 	ctx, cancel := context.WithTimeout(c.ctx, c.svc.Config.ActionTimeout)
 	defer cancel()
 
-	sess, _, err := c.svc.Sessions.GetSession(ctx, c.sessionID, c.userID)
+	sess, durationMins, err := c.svc.Sessions.GetSession(ctx, c.sessionID, c.userID)
 	if err != nil {
 		f := classifyError(err)
 		if f.terminal {
@@ -453,6 +483,10 @@ func (c *conversation) revalidate() bool {
 	}
 	switch sess.Status {
 	case session.StatusInProgress:
+		// The deadline moves: time is added, and a disconnected clock is paused.
+		c.mu.Lock()
+		c.sessionDeadline = session.DeadlineOf(sess, durationMins)
+		c.mu.Unlock()
 		return true
 	case session.StatusSubmitted:
 		c.endSession("submitted", CloseSessionEnded)
@@ -462,6 +496,19 @@ func (c *conversation) revalidate() bool {
 		c.endSession("inactive", CloseSessionEnded)
 	}
 	return false
+}
+
+// sendChangedState sends the client the session as it now stands, unasked.
+func (c *conversation) sendChangedState(reason string) {
+	ctx, cancel := context.WithTimeout(c.ctx, c.svc.Config.ActionTimeout)
+	defer cancel()
+	state, err := c.sessionState(ctx)
+	if err != nil {
+		c.log.Warn().Err(err).Str("event", "voice.state_push_failed").Msg("could not send the changed session state")
+		return
+	}
+	state.Reason = reason
+	c.send(TypeSessionState, "", state)
 }
 
 // ---------------------------------------------------------------------------

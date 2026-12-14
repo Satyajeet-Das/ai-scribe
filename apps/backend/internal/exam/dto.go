@@ -40,6 +40,7 @@ type CreateExamRequest struct {
 	Subject      string `json:"subject" validate:"required,min=2,max=100"`
 	Description  string `json:"description" validate:"max=2000"`
 	DurationMins int    `json:"durationMins" validate:"required,min=1,max=600"`
+	DisconnectGraceSeconds int `json:"disconnectGraceSeconds" validate:"min=0,max=3600"`
 }
 
 func (r *CreateExamRequest) Validate() error {
@@ -51,6 +52,7 @@ type UpdateExamRequest struct {
 	Subject      *string `json:"subject,omitempty" validate:"omitempty,min=2,max=100"`
 	Description  *string `json:"description,omitempty" validate:"omitempty,max=2000"`
 	DurationMins *int    `json:"durationMins,omitempty" validate:"omitempty,min=1,max=600"`
+	DisconnectGraceSeconds *int `json:"disconnectGraceSeconds,omitempty" validate:"omitempty,min=0,max=3600"`
 }
 
 func (r *UpdateExamRequest) Validate() error {
@@ -85,6 +87,7 @@ type ExamResponse struct {
 	Subject       string     `json:"subject"`
 	Description   string     `json:"description"`
 	DurationMins  int        `json:"durationMins"`
+	DisconnectGraceSeconds int `json:"disconnectGraceSeconds"`
 	Status        Status     `json:"status"`
 	CreatedBy     uuid.UUID  `json:"createdBy"`
 	PublishedAt   *time.Time `json:"publishedAt,omitempty"`
@@ -108,6 +111,7 @@ func ToExamResponse(e *Exam) ExamResponse {
 		Subject:       e.Subject,
 		Description:   e.Description,
 		DurationMins:  e.DurationMins,
+		DisconnectGraceSeconds: e.DisconnectGraceSeconds,
 		Status:        e.Status,
 		CreatedBy:     e.CreatedBy,
 		PublishedAt:   e.PublishedAt,

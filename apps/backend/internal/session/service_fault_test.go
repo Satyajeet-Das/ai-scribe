@@ -62,12 +62,12 @@ func TestSessionService_FailureScenarios(t *testing.T) {
 
 	examReader := &mockExamReader{
 		exams: map[uuid.UUID]*exam.Exam{
-			uuid.Nil: {DurationMins: 60},
+			uuid.Nil: {DurationMins: 60, Status: exam.StatusPublished},
 		},
 	}
 	questionReader := &mockQuestionReader{}
 	
-	svc := NewService(repo, nil, examReader, questionReader, cache, &mockTxManager{}, &mockTaskEnqueuer{}, &logger)
+	svc := NewService(repo, nil, examReader, questionReader, cache, &mockTxManager{}, &logger)
 	ctx := context.Background()
 
 	sessID := uuid.New()
@@ -77,6 +77,7 @@ func TestSessionService_FailureScenarios(t *testing.T) {
 		Base: model.Base{BaseWithId: model.BaseWithId{ID: sessID}},
 		StudentID: studentID,
 		Status: StatusInProgress,
+		StartedAt: time.Now().UTC(),
 	}
 
 	t.Run("Redis Unavailable on AcquireLock", func(t *testing.T) {
@@ -89,19 +90,20 @@ func TestSessionService_FailureScenarios(t *testing.T) {
 		assert.Equal(t, "redis connection refused", err.Error())
 	})
 
-	t.Run("Redis Unavailable on GetState", func(t *testing.T) {
+	t.Run("The cached copy is not consulted", func(t *testing.T) {
 		cache.failAcquireLock = false
 		cache.failGetState = true
 		repo.failGetByID = false
 
-		_, _, err := svc.LockAndValidate(ctx, sessID, EventRecordAnswer, studentID)
-		require.Error(t, err)
-		assert.Equal(t, "redis connection reset by peer", err.Error())
+		sess, unlock, err := svc.LockAndValidate(ctx, sessID, EventRecordAnswer, studentID)
+		require.NoError(t, err)
+		assert.Equal(t, sessID, sess.ID)
+		require.NoError(t, unlock(ctx))
 	})
 
-	t.Run("PostgreSQL Unavailable on GetByID Fallback", func(t *testing.T) {
+	t.Run("PostgreSQL Unavailable on GetByID", func(t *testing.T) {
 		cache.failAcquireLock = false
-		cache.failGetState = false // Will return ErrCacheMiss, falling back to DB
+		cache.failGetState = false
 		repo.failGetByID = true
 
 		_, _, err := svc.LockAndValidate(ctx, sessID, EventRecordAnswer, studentID)

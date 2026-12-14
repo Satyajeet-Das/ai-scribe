@@ -16,4 +16,7 @@ var (
 	ErrNoNextQuestion            = errors.New("already at the last question")
 	ErrNoPreviousQuestion        = errors.New("already at the first question")
 	ErrNoQuestionsInExam         = errors.New("exam has no questions")
+	ErrExtensionLimit            = errors.New("this session has reached the most extra time that can be added")
+	ErrExtensionRequestReused    = errors.New("this request ID was already used for a different grant")
+	ErrUntimedExam               = errors.New("this exam has no time limit to extend")
 )

@@ -4,6 +4,7 @@ import (
 	"errors"
 	"net/http"
 	"strconv"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/labstack/echo/v4"
@@ -15,13 +16,24 @@ import (
 )
 
 type Handler struct {
-	service Service
+	service           Service
+	heartbeatInterval time.Duration
+	heartbeatLimit    echo.MiddlewareFunc
 }
 
 func NewHandler(service Service) *Handler {
 	return &Handler{
-		service: service,
+		service:           service,
+		heartbeatInterval: 15 * time.Second,
 	}
+}
+
+// WithHeartbeat sets the interval clients are told to use, and a rate limit for
+// the heartbeat route alone.
+func (h *Handler) WithHeartbeat(interval time.Duration, limit echo.MiddlewareFunc) *Handler {
+	h.heartbeatInterval = interval
+	h.heartbeatLimit = limit
+	return h
 }
 
 func (h *Handler) RegisterRoutes(g *echo.Group, authMiddleware echo.MiddlewareFunc) {
@@ -38,6 +50,11 @@ func (h *Handler) RegisterRoutes(g *echo.Group, authMiddleware echo.MiddlewareFu
 	sessions.POST("/:id/submit", h.SubmitSession)
 	sessions.POST("/:id/next", h.NextQuestion)
 	sessions.POST("/:id/previous", h.PreviousQuestion)
+	var limit []echo.MiddlewareFunc
+	if h.heartbeatLimit != nil {
+		limit = append(limit, h.heartbeatLimit)
+	}
+	sessions.POST("/:id/heartbeat", h.Heartbeat, limit...)
 }
 
 func (h *Handler) StartSession(c echo.Context) error {
@@ -126,6 +143,35 @@ func (h *Handler) GetCurrentQuestion(c echo.Context) error {
 	}
 
 	return c.JSON(http.StatusOK, q)
+}
+
+// Heartbeat keeps the student's clock running while the exam room is connected.
+func (h *Handler) Heartbeat(c echo.Context) error {
+	id, err := uuid.Parse(c.Param("id"))
+	if err != nil {
+		return httperrs.NewBadRequestError("Invalid session ID format", false, nil, nil, nil)
+	}
+	callerID, err := uuid.Parse(middleware.GetUserID(c))
+	if err != nil {
+		return httperrs.NewUnauthorizedError("invalid or missing user ID", false)
+	}
+	var req HeartbeatRequest
+	if err := validation.BindAndValidate(c, &req); err != nil {
+		return err
+	}
+
+	sess, durationMins, err := h.service.Heartbeat(c.Request().Context(), id, callerID, HeartbeatInput{
+		ClientID: req.ClientID, IP: c.RealIP(), Signals: req.Signals,
+	})
+	if err != nil {
+		return h.mapError(err)
+	}
+	return c.JSON(http.StatusOK, HeartbeatResponse{
+		SessionResponse: ToSessionResponse(sess, durationMins),
+		DisconnectCount: sess.DisconnectCount,
+		OfflineSeconds:  sess.OfflineSeconds,
+		IntervalSeconds: int(h.heartbeatInterval.Seconds()),
+	})
 }
 
 func (h *Handler) mapError(err error) error {

@@ -565,7 +565,7 @@ func SyncOpenAPISpec(routes []*echo.Route, openapiPath string) error {
 	// Enrich /api/v1/auth/register with clear requestBody example including rollNo
 	if regPath, ok := paths["/api/v1/auth/register"].(map[string]interface{}); ok {
 		if postOp, ok := regPath["post"].(map[string]interface{}); ok {
-			postOp["description"] = "Registers a new user account with role TEACHER, STUDENT, or PROCTOR. For students, rollNo is mandatory."
+			postOp["description"] = "Registers a new user account with role TEACHER or STUDENT. For students, rollNo is mandatory."
 			postOp["requestBody"] = map[string]interface{}{
 				"required": true,
 				"content": map[string]interface{}{
@@ -588,6 +588,7 @@ func SyncOpenAPISpec(routes []*echo.Route, openapiPath string) error {
 	}
 
 	enrichDocumentOperations(doc, paths)
+	enrichMonitoringOperations(paths)
 
 	// Clean up any stray non-standard paths/methods
 	for pKey, pVal := range paths {
@@ -640,8 +641,10 @@ func buildDefaultOperation(path, method string) map[string]interface{} {
 	tag := "General"
 	lowerPath := strings.ToLower(path)
 
-	if strings.Contains(lowerPath, "/auth") {
+	if strings.Contains(lowerPath, "/auth") || strings.Contains(lowerPath, "/admin/") {
 		tag = "Auth"
+	} else if strings.Contains(lowerPath, "/monitoring") || strings.Contains(lowerPath, "/proctors") {
+		tag = "Monitoring"
 	} else if strings.Contains(lowerPath, "/exams") {
 		tag = "Exams"
 	} else if strings.Contains(lowerPath, "/questions") {

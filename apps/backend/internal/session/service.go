@@ -11,6 +11,7 @@ import (
 	"github.com/rs/zerolog"
 
 	"github.com/Satyajeet-Das/ai-scribe/internal/assignment"
+	"github.com/Satyajeet-Das/ai-scribe/internal/audit"
 	"github.com/Satyajeet-Das/ai-scribe/internal/exam"
 	"github.com/Satyajeet-Das/ai-scribe/internal/model"
 	"github.com/Satyajeet-Das/ai-scribe/internal/platform/database"
@@ -31,10 +32,6 @@ type QuestionReader interface {
 	GetQuestion(ctx context.Context, id uuid.UUID) (*question.Question, error)
 }
 
-type TaskEnqueuer interface {
-	EnqueueExpireSessionTask(sessionID uuid.UUID, delay time.Duration) error
-}
-
 // EndNotifier is told when a session stops being in progress (submitted or
 // expired), so that whatever is attached to it, such as a voice connection,
 // can stop at once instead of noticing on its next check.
@@ -50,6 +47,19 @@ type Service interface {
 	NextQuestion(ctx context.Context, id uuid.UUID, callerID uuid.UUID) (*Session, error)
 	PreviousQuestion(ctx context.Context, id uuid.UUID, callerID uuid.UUID) (*Session, error)
 	ExpireSession(ctx context.Context, sessionID uuid.UUID) error
+	// ExpireIfOver expires a session only if its time or offline allowance has
+	// run out, and reports whether it is now expired.
+	ExpireIfOver(ctx context.Context, sessionID uuid.UUID) (bool, error)
+	// Heartbeat records that the exam room is connected.
+	Heartbeat(ctx context.Context, id uuid.UUID, callerID uuid.UUID, in HeartbeatInput) (*Session, int, error)
+	// ExtendTime adds time to a session. The caller must already have checked
+	// that the person granting it may.
+	ExtendTime(ctx context.Context, e Extension, meta audit.Event) (*Session, int, bool, error)
+	// Sweep marks silent sessions disconnected and expires those out of time.
+	Sweep(ctx context.Context) error
+	// RecoverFromOutage gives back time lost while the whole service was down.
+	// It must run before requests are served.
+	RecoverFromOutage(ctx context.Context) error
 	LockAndValidate(ctx context.Context, id uuid.UUID, event Event, callerID uuid.UUID) (*Session, func(context.Context) error, error)
 	UpdateActivity(ctx context.Context, id uuid.UUID) error
 	ListSessions(ctx context.Context, studentID uuid.UUID, limit, offset int) ([]Session, int, error)
@@ -62,9 +72,37 @@ type sessionService struct {
 	questionReader   QuestionReader
 	cache            Cache
 	txManager        database.TxManager
-	enqueuer         TaskEnqueuer
 	logger           *zerolog.Logger
 	ended            EndNotifier
+	observer         Observer
+	changed          ChangeNotifier
+	opts             Options
+	now              func() time.Time
+}
+
+// Options are the clock's settings.
+type Options struct {
+	// DisconnectAfter is the silence that counts as a disconnection.
+	DisconnectAfter time.Duration
+	// MaxTotalExtension is the most time that can be added to one session.
+	MaxTotalExtension time.Duration
+}
+
+func (o Options) withDefaults() Options {
+	if o.DisconnectAfter <= 0 {
+		o.DisconnectAfter = DefaultDisconnectAfter
+	}
+	if o.MaxTotalExtension <= 0 {
+		o.MaxTotalExtension = 4 * time.Hour
+	}
+	return o
+}
+
+// Configure sets svc's options. It must be called before the service is used.
+func Configure(svc Service, o Options) {
+	if s, ok := svc.(*sessionService); ok {
+		s.opts = o.withDefaults()
+	}
 }
 
 // NotifyOnEnd makes svc tell n about every session it submits or expires. It
@@ -81,7 +119,7 @@ func (s *sessionService) notifyEnded(id uuid.UUID) {
 	}
 }
 
-func NewService(repo Repository, assignmentReader AssignmentReader, examReader ExamReader, questionReader QuestionReader, cache Cache, txManager database.TxManager, enqueuer TaskEnqueuer, logger *zerolog.Logger) Service {
+func NewService(repo Repository, assignmentReader AssignmentReader, examReader ExamReader, questionReader QuestionReader, cache Cache, txManager database.TxManager, logger *zerolog.Logger) Service {
 	return &sessionService{
 		repo:             repo,
 		assignmentReader: assignmentReader,
@@ -89,8 +127,9 @@ func NewService(repo Repository, assignmentReader AssignmentReader, examReader E
 		questionReader:   questionReader,
 		cache:            cache,
 		txManager:        txManager,
-		enqueuer:         enqueuer,
 		logger:           logger,
+		opts:             Options{}.withDefaults(),
+		now:              func() time.Time { return time.Now().UTC() },
 	}
 }
 
@@ -102,6 +141,10 @@ func (s *sessionService) GetSession(ctx context.Context, id uuid.UUID, callerID 
 	if sess == nil {
 		return nil, 0, ErrSessionNotFound
 	}
+	// uuid.Nil is the system itself; anyone else must be the session's student.
+	if callerID != uuid.Nil && sess.StudentID != callerID {
+		return nil, 0, ErrUnauthorizedStudent
+	}
 
 	ex, err := s.examReader.GetExam(ctx, sess.ExamID)
 	if err != nil {
@@ -111,12 +154,22 @@ func (s *sessionService) GetSession(ctx context.Context, id uuid.UUID, callerID 
 		return nil, 0, exam.ErrExamNotFound
 	}
 
-	// Auto-expire if time has elapsed
-	if sess.Status == StatusInProgress && ex.DurationMins > 0 {
-		maxAllowed := time.Duration(ex.DurationMins) * time.Minute
-		if time.Since(sess.StartedAt) > maxAllowed {
-			if err := s.repo.Expire(ctx, id); err == nil {
-				s.notifyEnded(id)
+	// Reading a session never counts as the student being there: the voice
+	// connection re-reads it on its own.
+	if sess.Status == StatusInProgress && s.stamp(sess, ex).Over != "" {
+		expired, err := s.ExpireIfOver(ctx, id)
+		switch {
+		case err == nil && !expired:
+			// Time was added, or the session ended another way, meanwhile.
+			if sess, err = s.repo.GetByID(ctx, id); err != nil {
+				return nil, 0, err
+			}
+			if sess.Status == StatusInProgress {
+				s.stamp(sess, ex)
+			}
+		default:
+			if err != nil {
+				s.logger.Warn().Err(err).Str("session_id", id.String()).Msg("could not record session expiry")
 			}
 			sess.Status = StatusExpired
 		}
@@ -259,10 +312,19 @@ func (s *sessionService) StartSession(ctx context.Context, req StartSessionReque
 		return nil, 0, err
 	}
 	if existingActive != nil {
-		// Auto-expire if time has elapsed
-		if ex.DurationMins > 0 && time.Since(existingActive.StartedAt) > time.Duration(ex.DurationMins)*time.Minute {
-			_ = s.repo.Expire(ctx, existingActive.ID)
-			return nil, 0, ErrSessionExpired
+		if s.stamp(existingActive, ex).Over != "" {
+			expired, err := s.ExpireIfOver(ctx, existingActive.ID)
+			if err != nil {
+				return nil, 0, err
+			}
+			if expired {
+				return nil, 0, ErrSessionExpired
+			}
+		}
+		if callerID != uuid.Nil && existingActive.LastSeenAt != nil {
+			if err := s.touch(ctx, existingActive, ex, TouchParams{}); err != nil {
+				return nil, 0, err
+			}
 		}
 		s.logger.Info().
 			Str("session_id", existingActive.ID.String()).
@@ -321,6 +383,7 @@ func (s *sessionService) StartSession(ctx context.Context, req StartSessionReque
 					Str("assignment_id", asgn.ID.String()).
 					Str("student_id", callerID.String()).
 					Msg("concurrent start detected, returning existing active session")
+				s.stamp(existingActive, ex)
 				return existingActive, ex.DurationMins, nil
 			}
 		}
@@ -346,6 +409,9 @@ func (s *sessionService) StartSession(ctx context.Context, req StartSessionReque
 		Str("assignment_id", asgn.ID.String()).
 		Str("student_id", asgn.StudentID.String()).
 		Msg("exam session started successfully")
+
+	s.stamp(sess, ex)
+	s.observe(ctx, ObservedStarted, sess, nil)
 
 	return sess, ex.DurationMins, nil
 }
@@ -375,6 +441,7 @@ func (s *sessionService) SubmitSession(ctx context.Context, id uuid.UUID, caller
 	// Clear cache on submit
 	_ = s.cache.DeleteState(ctx, id)
 	s.notifyEnded(id)
+	s.observe(ctx, ObservedSubmitted, sess, nil)
 
 	s.logger.Info().
 		Str("event", "session.submitted").
@@ -502,24 +569,16 @@ func (s *sessionService) LockAndValidate(ctx context.Context, id uuid.UUID, even
 		return nil, nil, err
 	}
 
-	// 2. Fetch current state (try cache first, fallback to DB)
-	sess, err := s.cache.GetState(ctx, id)
+	// 2. Fetch current state. From the database, not the cached copy: the
+	// clock fields change on every heartbeat.
+	sess, err := s.repo.GetByID(ctx, id)
 	if err != nil {
-		if errors.Is(err, ErrCacheMiss) {
-			sess, err = s.repo.GetByID(ctx, id)
-			if err != nil {
-				_ = unlock(ctx)
-				return nil, nil, err
-			}
-			if sess == nil {
-				_ = unlock(ctx)
-				return nil, nil, ErrSessionNotFound
-			}
-			// Optional: we could re-cache it here
-		} else {
-			_ = unlock(ctx)
-			return nil, nil, err
-		}
+		_ = unlock(ctx)
+		return nil, nil, err
+	}
+	if sess == nil {
+		_ = unlock(ctx)
+		return nil, nil, ErrSessionNotFound
 	}
 
 	// Authorization
@@ -540,16 +599,16 @@ func (s *sessionService) LockAndValidate(ctx context.Context, id uuid.UUID, even
 				_ = unlock(ctx)
 				return nil, nil, ErrExamNotPublished
 			}
-			if ex.DurationMins > 0 {
-				maxAllowed := time.Duration(ex.DurationMins) * time.Minute
-				if time.Since(sess.StartedAt) > maxAllowed {
-					if err := s.txManager.WithTx(ctx, func(tx database.DBTX) error {
-						return s.repo.Expire(ctx, id)
-					}); err == nil {
-						sess.Status = StatusExpired
-						_ = s.cache.DeleteState(ctx, id)
-						s.notifyEnded(id)
-					}
+			if clock := s.stamp(sess, ex); clock.Over != "" {
+				if err := s.expire(ctx, sess, clock.Over); err != nil {
+					_ = unlock(ctx)
+					return nil, nil, err
+				}
+			} else if callerID != uuid.Nil && sess.LastSeenAt != nil {
+				// The student is plainly here: close any gap now.
+				if err := s.touch(ctx, sess, ex, TouchParams{}); err != nil {
+					_ = unlock(ctx)
+					return nil, nil, err
 				}
 			}
 		}
@@ -594,25 +653,7 @@ func (s *sessionService) ExpireSession(ctx context.Context, id uuid.UUID) error 
 		_ = unlock(context.Background())
 	}()
 
-	// Perform expiration
-	if err := s.txManager.WithTx(ctx, func(tx database.DBTX) error {
-		return s.repo.Expire(ctx, id)
-	}); err != nil {
-		s.logger.Error().Err(err).Str("session_id", id.String()).Msg("failed to expire session in database")
-		return err
-	}
-
-	// Update in-memory struct and clear cache
-	sess.Status = StatusExpired
-	_ = s.cache.DeleteState(ctx, id)
-	s.notifyEnded(id)
-
-	s.logger.Info().
-		Str("event", "session.expired").
-		Str("session_id", id.String()).
-		Msg("exam session forcefully expired")
-
-	return nil
+	return s.expire(ctx, sess, ReasonTimeUp)
 }
 
 func (s *sessionService) UpdateActivity(ctx context.Context, id uuid.UUID) error {
@@ -658,4 +699,86 @@ func (s *sessionService) ListSessions(ctx context.Context, studentID uuid.UUID, 
 		offset = 0
 	}
 	return s.repo.ListByStudentID(ctx, studentID, limit, offset)
+}
+
+// policy is how ex's sessions keep time.
+func (s *sessionService) policy(ex *exam.Exam) ClockPolicy {
+	return ClockPolicy{
+		Allowance:       time.Duration(ex.DisconnectGraceSeconds) * time.Second,
+		DisconnectAfter: s.opts.DisconnectAfter,
+	}
+}
+
+// stamp works out sess's time now and keeps it on sess.
+func (s *sessionService) stamp(sess *Session, ex *exam.Exam) Clock {
+	c := ClockAt(sess, ex.DurationMins, s.policy(ex), s.now())
+	sess.Clock = &c
+	return c
+}
+
+// expire ends a session in progress. When something else ended it first, sess
+// takes the status it has now.
+func (s *sessionService) expire(ctx context.Context, sess *Session, reason string) error {
+	if err := s.repo.Expire(ctx, sess.ID, reason); err != nil {
+		if !errors.Is(err, ErrSessionNotInProgress) {
+			s.logger.Error().Err(err).Str("session_id", sess.ID.String()).Msg("failed to expire session in database")
+			return err
+		}
+		current, err := s.repo.GetByID(ctx, sess.ID)
+		if err != nil {
+			return err
+		}
+		sess.Status, sess.EndReason = current.Status, current.EndReason
+		return nil
+	}
+
+	sess.Status, sess.EndReason = StatusExpired, reason
+	_ = s.cache.DeleteState(ctx, sess.ID)
+	s.notifyEnded(sess.ID)
+	s.observe(ctx, ObservedExpired, sess, map[string]any{
+		"reason": reason, "offlineSeconds": offlineSeconds(sess), "disconnectCount": sess.DisconnectCount,
+	})
+	s.logger.Info().Str("event", "session.expired").Str("session_id", sess.ID.String()).Str("reason", reason).Msg("exam session expired")
+	return nil
+}
+
+// offlineSeconds is all disconnected time, including a gap still open.
+func offlineSeconds(sess *Session) int {
+	if sess.Clock != nil && sess.Clock.Timed {
+		return int(sess.Clock.Offline.Seconds())
+	}
+	return sess.OfflineSeconds
+}
+
+func (s *sessionService) ExpireIfOver(ctx context.Context, id uuid.UUID) (bool, error) {
+	unlock, err := s.cache.AcquireLock(ctx, id, 10*time.Second)
+	if err != nil {
+		return false, err
+	}
+	defer func() {
+		_ = unlock(context.Background())
+	}()
+
+	sess, err := s.repo.GetByID(ctx, id)
+	if err != nil {
+		return false, err
+	}
+	if sess == nil {
+		return false, ErrSessionNotFound
+	}
+	if sess.Status != StatusInProgress {
+		return sess.Status == StatusExpired, nil
+	}
+	ex, err := s.examReader.GetExam(ctx, sess.ExamID)
+	if err != nil {
+		return false, err
+	}
+	clock := s.stamp(sess, ex)
+	if clock.Over == "" {
+		return false, nil
+	}
+	if err := s.expire(ctx, sess, clock.Over); err != nil {
+		return false, err
+	}
+	return sess.Status == StatusExpired, nil
 }

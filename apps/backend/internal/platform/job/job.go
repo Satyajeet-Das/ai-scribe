@@ -17,8 +17,8 @@ type JobService struct {
 	// docServer runs exam-document extraction. It is a server of its own, with
 	// its own small worker pool, for two reasons: reading a document is slow and
 	// heavy, so how many run at once on this machine is set exactly (not shared
-	// with the ten workers that expire sessions and send email); and a backlog of
-	// documents can never delay a session expiring on time. Nil unless document
+	// with the ten workers that send email); and a backlog of documents can never
+	// delay other background work. Nil unless document
 	// ingestion is enabled.
 	docServer *asynq.Server
 	docJob    config.DocumentsJobConfig
@@ -70,7 +70,6 @@ func NewJobService(logger *zerolog.Logger, cfg *config.Config) *JobService {
 func (j *JobService) Start() error {
 	mux := asynq.NewServeMux()
 	mux.HandleFunc(TaskWelcome, j.handleWelcomeEmailTask)
-	mux.HandleFunc(TaskExpireSession, j.handleExpireSessionTask)
 
 	j.logger.Info().Msg("starting background job worker server")
 	if err := j.server.Start(mux); err != nil {

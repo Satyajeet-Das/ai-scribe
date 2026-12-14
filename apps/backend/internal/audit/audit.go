@@ -30,6 +30,12 @@ const (
 	// ActionOrphanRemoved records the deletion of stored audio that no recording
 	// referred to.
 	ActionOrphanRemoved = "audio.orphan_removed"
+	// Proctoring. Metadata holds ids and durations; a stated reason is kept with
+	// the grant itself, not here.
+	ActionTimeExtended  = "monitoring.time_extended"
+	ActionProctorAssign = "monitoring.proctor_assigned"
+	ActionProctorRemove = "monitoring.proctor_removed"
+	ActionAlertAck      = "monitoring.alert_acknowledged"
 )
 
 // Resource types.
@@ -41,6 +47,9 @@ const (
 	ResourceRecording  = "audio_recording"
 	// ResourceObject is a stored object that has no recording row.
 	ResourceObject = "audio_object"
+	ResourceSession = "exam_session"
+	ResourceExam    = "exam"
+	ResourceAlert   = "session_alert"
 )
 
 // Outcomes.

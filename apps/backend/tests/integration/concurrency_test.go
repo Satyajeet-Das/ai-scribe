@@ -4,7 +4,6 @@ import (
 	"context"
 	"sync"
 	"testing"
-	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -21,11 +20,6 @@ import (
 	"github.com/Satyajeet-Das/ai-scribe/internal/session"
 	"github.com/Satyajeet-Das/ai-scribe/internal/user"
 )
-
-type mockTaskEnqueuer struct{}
-func (m *mockTaskEnqueuer) EnqueueExpireSessionTask(sessionID uuid.UUID, delay time.Duration) error {
-	return nil
-}
 
 func TestConcurrency_SessionFSMAndLocks(t *testing.T) {
 	if testing.Short() {
@@ -57,9 +51,8 @@ func TestConcurrency_SessionFSMAndLocks(t *testing.T) {
 	questionSvc := question.NewService(questionRepo, examSvc, txMgr, &l)
 	
 	sessionCache := session.NewRedisCache(redisClient)
-	jobSvc := &mockTaskEnqueuer{}
 
-	sessionSvc := session.NewService(sessionRepo, assignmentSvc, examSvc, questionSvc, sessionCache, txMgr, jobSvc, &l)
+	sessionSvc := session.NewService(sessionRepo, assignmentSvc, examSvc, questionSvc, sessionCache, txMgr, &l)
 	answerSvc := answer.NewService(answerRepo, sessionSvc, questionSvc, &l)
 
 	// Seed Data
@@ -217,9 +210,8 @@ func TestConcurrency_StartSession_Idempotency(t *testing.T) {
 	txMgr := &dbTxManager{pool: testDB.Pool}
 	questionSvc := question.NewService(questionRepo, examSvc, txMgr, &l)
 	sessionCache := session.NewRedisCache(redisClient)
-	jobSvc := &mockTaskEnqueuer{}
 
-	sessionSvc := session.NewService(sessionRepo, assignmentSvc, examSvc, questionSvc, sessionCache, txMgr, jobSvc, &l)
+	sessionSvc := session.NewService(sessionRepo, assignmentSvc, examSvc, questionSvc, sessionCache, txMgr, &l)
 
 	studentClerkID := uuid.New().String()
 	student := &user.User{

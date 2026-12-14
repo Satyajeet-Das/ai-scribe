@@ -12,6 +12,7 @@ import (
 	"github.com/Satyajeet-Das/ai-scribe/internal/document"
 	"github.com/Satyajeet-Das/ai-scribe/internal/exam"
 	"github.com/Satyajeet-Das/ai-scribe/internal/grading"
+	"github.com/Satyajeet-Das/ai-scribe/internal/monitoring"
 	"github.com/Satyajeet-Das/ai-scribe/internal/platform/http/handler"
 	"github.com/Satyajeet-Das/ai-scribe/internal/platform/openapi"
 	"github.com/Satyajeet-Das/ai-scribe/internal/question"
@@ -36,6 +37,8 @@ func main() {
 	// Handlers with nil services (only registering route definitions)
 	authH := auth.NewHandler(nil, false)
 	authH.RegisterRoutes(v1, noopMiddleware, noopMiddleware)
+
+	authH.RegisterAdminRoutes(v1, noopMiddleware, noopMiddleware)
 
 	userH := user.NewHandler(nil)
 	userH.RegisterRoutes(v1, noopMiddleware, noopMiddleware)
@@ -67,6 +70,8 @@ func main() {
 	// Exam document ingestion (a nil service only registers the routes).
 	documentH := document.NewHandler(nil, 0)
 	documentH.RegisterRoutes(v1, noopMiddleware, noopMiddleware, nil)
+
+	monitoring.NewHandler(nil).RegisterRoutes(v1, noopMiddleware, noopMiddleware)
 
 	targetFile := "static/openapi.json"
 	if _, err := os.Stat("static"); os.IsNotExist(err) {

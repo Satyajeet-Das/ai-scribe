@@ -37,7 +37,7 @@ func NewRepository(pool *pgxpool.Pool) Repository {
 
 func (r *pgRepository) GetByID(ctx context.Context, id uuid.UUID) (*Exam, error) {
 	query := `
-		SELECT id, title, subject, description, duration_mins, status, created_by, published_at, created_at, updated_at, deleted_at,
+		SELECT id, title, subject, description, duration_mins, disconnect_grace_seconds, status, created_by, published_at, created_at, updated_at, deleted_at,
 		       COALESCE((SELECT COUNT(*) FROM assignments WHERE exam_id = exams.id AND status = 'ASSIGNED'), 0) AS assigned_count
 		FROM exams
 		WHERE id = $1 AND deleted_at IS NULL
@@ -49,6 +49,7 @@ func (r *pgRepository) GetByID(ctx context.Context, id uuid.UUID) (*Exam, error)
 		&e.Subject,
 		&e.Description,
 		&e.DurationMins,
+		&e.DisconnectGraceSeconds,
 		&e.Status,
 		&e.CreatedBy,
 		&e.PublishedAt,
@@ -113,7 +114,7 @@ func (r *pgRepository) List(ctx context.Context, params ListExamsParams) ([]Exam
 	}
 
 	selectQuery := fmt.Sprintf(`
-		SELECT id, title, subject, description, duration_mins, status, created_by, published_at, created_at, updated_at, deleted_at,
+		SELECT id, title, subject, description, duration_mins, disconnect_grace_seconds, status, created_by, published_at, created_at, updated_at, deleted_at,
 		       COALESCE((SELECT COUNT(*) FROM assignments WHERE exam_id = exams.id AND status = 'ASSIGNED'), 0) AS assigned_count
 		FROM exams
 		WHERE %s
@@ -138,6 +139,7 @@ func (r *pgRepository) List(ctx context.Context, params ListExamsParams) ([]Exam
 			&e.Subject,
 			&e.Description,
 			&e.DurationMins,
+			&e.DisconnectGraceSeconds,
 			&e.Status,
 			&e.CreatedBy,
 			&e.PublishedAt,
@@ -156,8 +158,8 @@ func (r *pgRepository) List(ctx context.Context, params ListExamsParams) ([]Exam
 
 func (r *pgRepository) Create(ctx context.Context, e *Exam) error {
 	query := `
-		INSERT INTO exams (id, title, subject, description, duration_mins, status, created_by, published_at, created_at, updated_at)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
+		INSERT INTO exams (id, title, subject, description, duration_mins, status, created_by, published_at, created_at, updated_at, disconnect_grace_seconds)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
 	`
 	now := time.Now().UTC()
 	if e.ID == uuid.Nil {
@@ -177,6 +179,7 @@ func (r *pgRepository) Create(ctx context.Context, e *Exam) error {
 		e.PublishedAt,
 		e.CreatedAt,
 		e.UpdatedAt,
+		e.DisconnectGraceSeconds,
 	)
 	if err != nil {
 		return fmt.Errorf("exam.Create: %w", err)
@@ -187,10 +190,10 @@ func (r *pgRepository) Create(ctx context.Context, e *Exam) error {
 func (r *pgRepository) Update(ctx context.Context, e *Exam) error {
 	query := `
 		UPDATE exams
-		SET title = $2, subject = $3, description = $4, duration_mins = $5, updated_at = NOW()
+		SET title = $2, subject = $3, description = $4, duration_mins = $5, disconnect_grace_seconds = $6, updated_at = NOW()
 		WHERE id = $1 AND deleted_at IS NULL
 	`
-	res, err := r.pool.Exec(ctx, query, e.ID, e.Title, e.Subject, e.Description, e.DurationMins)
+	res, err := r.pool.Exec(ctx, query, e.ID, e.Title, e.Subject, e.Description, e.DurationMins, e.DisconnectGraceSeconds)
 	if err != nil {
 		return fmt.Errorf("exam.Update: %w", err)
 	}
