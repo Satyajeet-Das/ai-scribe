@@ -83,7 +83,7 @@ row close the connection (`1008`). A message over `limits.maxMessageBytes` close
 | `ready` | `{connectionId, protocol, sessionId, resumed, limits, capabilities, session}` | first message. `capabilities.recording` is true when dictated answers are kept as audio; a client must tell the student so |
 | `ack` / `pong` | – | |
 | `error` | `{code, message, retryable, streamId?}` | |
-| `session.state` | `{status, remainingSeconds?, question?}` | `question` is the student-facing DTO; never contains correctness data |
+| `session.state` | `{status, remainingSeconds?, question?, reason?}` | `question` is the student-facing DTO; never contains correctness data. Also sent unasked, with `reason: "time_extended"` and no `replyTo`, when staff add time |
 | `session.closed` | `{reason}` | sent just before the server closes the socket |
 | `auth.expiring` | `{expiresAt}` | send `auth.refresh` or be closed with `4401` shortly after expiry |
 | `stt.partial` | `{streamId, text}` | advisory, may be dropped under load |

@@ -85,3 +85,19 @@ The OpenAPI 3.0 specification (`static/openapi.json`) and interactive documentat
   ```
 - **Interactive UI**: Open `http://localhost:8080/docs` in your browser.
 - **Architecture & System Design**: See [OpenAPI Automation Architecture Guide](../../docs/architecture/openapi-automation.md) for full design details, data flow diagrams, and type mapping specifications.
+
+## Administrator and proctor accounts
+
+Public registration creates only STUDENT and TEACHER accounts. Create the first administrator by registering a teacher and then changing the role in the database:
+
+```sql
+UPDATE users SET role = 'ADMIN' WHERE email = 'you@example.org';
+```
+
+That administrator creates PROCTOR and further ADMIN accounts with `POST /api/v1/admin/users`.
+
+Before this rule, anyone could register with any role. Check existing accounts once:
+
+```sql
+SELECT id, email, role, created_at FROM users WHERE role IN ('ADMIN', 'PROCTOR');
+```

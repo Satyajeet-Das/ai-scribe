@@ -1,5 +1,7 @@
 # Architecture Specification: Disconnected Session Pause & Active Time Resumption
 
+> **Implemented on the backend.** What was built differs from parts of this design: offline time is stored (not accumulated active time), the pause is set per exam and off by default, and the migration is `010_proctoring.sql`. See [proctoring.md](proctoring.md) for the current behaviour.
+
 ## 1. Executive Summary & Problem Statement
 
 In the current implementation of **AI Exam Scribe**, exam session duration is tracked using **wall-clock time** relative to the initial `started_at` timestamp:
