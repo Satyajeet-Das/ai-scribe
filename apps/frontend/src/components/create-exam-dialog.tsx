@@ -26,6 +26,7 @@ interface CreateExamDialogProps {
     subject: string;
     description: string;
     durationMins: number;
+    disconnectGraceSeconds?: number;
   }) => Promise<Exam>;
   onSuccess?: (newExam: Exam) => void;
 }
@@ -40,6 +41,7 @@ export function CreateExamDialog({
   const [subject, setSubject] = useState("");
   const [description, setDescription] = useState("");
   const [durationMins, setDurationMins] = useState("60");
+  const [graceMins, setGraceMins] = useState("0");
 
   const [formErrors, setFormErrors] = useState<Record<string, string>>({});
   const [backendError, setBackendError] = useState<string | null>(null);
@@ -50,6 +52,7 @@ export function CreateExamDialog({
     setSubject("");
     setDescription("");
     setDurationMins("60");
+    setGraceMins("0");
     setFormErrors({});
     setBackendError(null);
   };
@@ -66,11 +69,13 @@ export function CreateExamDialog({
     setBackendError(null);
 
     const numDuration = parseInt(durationMins, 10) || 0;
+    const numGrace = Number(graceMins || 0);
     const validation = CreateExamSchema.safeParse({
       title,
       subject,
       description,
       durationMins: numDuration,
+      disconnectGraceMins: numGrace,
     });
 
     if (!validation.success) {
@@ -91,6 +96,7 @@ export function CreateExamDialog({
         subject: subject.trim(),
         description: description.trim(),
         durationMins: numDuration,
+        ...(numGrace > 0 ? { disconnectGraceSeconds: Math.round(numGrace * 60) } : {}),
       });
       resetForm();
       onOpenChange(false);
@@ -193,6 +199,35 @@ export function CreateExamDialog({
                   <p className="text-xs text-destructive">{formErrors.durationMins}</p>
                 )}
               </div>
+            </div>
+
+            <div className="space-y-1.5">
+              <Label htmlFor="create-exam-grace" className="text-sm font-medium">
+                Pause allowance (Minutes)
+              </Label>
+              <Input
+                id="create-exam-grace"
+                type="number"
+                min="0"
+                max="60"
+                value={graceMins}
+                onChange={(e) => {
+                  setGraceMins(e.target.value);
+                  if (formErrors.disconnectGraceMins) {
+                    setFormErrors((prev) => ({ ...prev, disconnectGraceMins: "" }));
+                  }
+                }}
+                disabled={submitting}
+                aria-invalid={!!formErrors.disconnectGraceMins}
+                aria-describedby="create-exam-grace-hint"
+              />
+              <p id="create-exam-grace-hint" className="text-xs text-muted-foreground">
+                The timer pauses while a student is disconnected, up to this long in total. 0 = the
+                timer never pauses.
+              </p>
+              {formErrors.disconnectGraceMins && (
+                <p className="text-xs text-destructive">{formErrors.disconnectGraceMins}</p>
+              )}
             </div>
 
             <div className="space-y-1.5">

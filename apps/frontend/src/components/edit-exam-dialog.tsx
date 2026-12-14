@@ -68,6 +68,8 @@ function EditExamFormContent({
   const [subject, setSubject] = useState(exam.subject);
   const [description, setDescription] = useState(exam.description || "");
   const [durationMins, setDurationMins] = useState(String(exam.durationMins));
+  const initialGraceMins = String((exam.disconnectGraceSeconds ?? 0) / 60);
+  const [graceMins, setGraceMins] = useState(initialGraceMins);
 
   const [formErrors, setFormErrors] = useState<Record<string, string>>({});
   const [backendError, setBackendError] = useState<string | null>(null);
@@ -94,6 +96,7 @@ function EditExamFormContent({
       subject,
       description,
       durationMins: isNaN(durationNum) ? undefined : durationNum,
+      disconnectGraceMins: graceMins === initialGraceMins ? undefined : Number(graceMins || 0),
     });
 
     if (!parseResult.success) {
@@ -116,6 +119,10 @@ function EditExamFormContent({
 
     if (!isPublished && parseResult.data.durationMins !== undefined) {
       payload.durationMins = parseResult.data.durationMins;
+    }
+    // Sent only when changed, so a value set in seconds is not rounded away.
+    if (!isPublished && parseResult.data.disconnectGraceMins !== undefined) {
+      payload.disconnectGraceSeconds = Math.round(parseResult.data.disconnectGraceMins * 60);
     }
 
     setSubmitting(true);
@@ -147,7 +154,7 @@ function EditExamFormContent({
         </div>
         <DialogDescription>
           {isPublished
-            ? "Update assessment details. Structural settings (duration) are locked for published exams."
+            ? "Update assessment details. Structural settings (duration, pause allowance) are locked for published exams."
             : isArchived
             ? "Archived assessments are read-only and cannot be modified."
             : "Update assessment metadata, course title, duration, and instructions."}
@@ -158,7 +165,7 @@ function EditExamFormContent({
         <div className="mt-3 flex items-start gap-2.5 rounded-lg bg-amber-500/10 border border-amber-500/20 p-3 text-xs text-amber-700 dark:text-amber-300 font-medium leading-relaxed">
           <Info className="size-4 shrink-0 mt-0.5" />
           <span>
-            Assessment is <strong>Published</strong>: Duration is locked to safeguard running and scheduled exam attempts. Description and metadata can still be updated.
+            Assessment is <strong>Published</strong>: Duration is locked to safeguard running and scheduled exam attempts, and so is the pause allowance. Description and metadata can still be updated.
           </span>
         </div>
       )}
@@ -234,6 +241,32 @@ function EditExamFormContent({
               <p className="text-xs text-destructive">{formErrors.durationMins}</p>
             )}
           </div>
+        </div>
+
+        {/* Pause allowance */}
+        <div className="space-y-1.5">
+          <Label htmlFor="edit-exam-grace" className="text-sm font-medium">
+            Pause allowance (Minutes)
+          </Label>
+          <Input
+            id="edit-exam-grace"
+            type="number"
+            min={0}
+            max={60}
+            step="any"
+            value={graceMins}
+            onChange={(e) => setGraceMins(e.target.value)}
+            disabled={submitting || isPublished || isArchived}
+            aria-invalid={!!formErrors.disconnectGraceMins}
+            aria-describedby="edit-exam-grace-hint"
+          />
+          <p id="edit-exam-grace-hint" className="text-xs text-muted-foreground">
+            The timer pauses while a student is disconnected, up to this long in total. 0 = the
+            timer never pauses.
+          </p>
+          {formErrors.disconnectGraceMins && (
+            <p className="text-xs text-destructive">{formErrors.disconnectGraceMins}</p>
+          )}
         </div>
 
         {/* Description */}

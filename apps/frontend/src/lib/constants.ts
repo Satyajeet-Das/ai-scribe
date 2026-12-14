@@ -96,17 +96,20 @@ export const ROLE_PORTALS = {
   TEACHER: "/exams",
   ADMIN: "/exams",
   STUDENT: "/sessions",
-  PROCTOR: "/sessions",
+  PROCTOR: "/monitoring",
 } as const;
 
 /**
  * Returns the default portal URL for a given user role.
- * Teachers/Admins go to /exams (Educator Portal).
- * Candidates/Students go to /sessions (Candidate Portal).
+ * Teachers/Admins go to /exams (Educator Portal), proctors to /monitoring, and
+ * students to /sessions (Candidate Portal).
  */
 export function getRolePortal(role?: string | null): string {
   if (role === "TEACHER" || role === "ADMIN") {
     return ROLE_PORTALS.TEACHER;
+  }
+  if (role === "PROCTOR") {
+    return ROLE_PORTALS.PROCTOR;
   }
   return ROLE_PORTALS.STUDENT;
 }
@@ -117,10 +120,15 @@ export function getRolePortal(role?: string | null): string {
 export function isRoleAllowedRoute(role: string | null | undefined, path: string): boolean {
   if (!role) return false;
   if (role === "ADMIN") {
-    return path.startsWith("/exams") || path.startsWith("/sessions") || path.startsWith("/my-exams");
+    return ["/exams", "/sessions", "/my-exams", "/monitoring", "/admin"].some((p) =>
+      path.startsWith(p)
+    );
   }
   if (role === "TEACHER") {
-    return path.startsWith("/exams");
+    return path.startsWith("/exams") || path.startsWith("/monitoring");
+  }
+  if (role === "PROCTOR") {
+    return path.startsWith("/monitoring");
   }
   return path.startsWith("/sessions") || path.startsWith("/my-exams");
 }

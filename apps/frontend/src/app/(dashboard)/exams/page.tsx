@@ -69,6 +69,7 @@ export default function ExamsPage() {
     subject: string;
     description: string;
     durationMins: number;
+    disconnectGraceSeconds?: number;
   }): Promise<Exam> => {
     try {
       const newExam = await examsApi.createExam(payload);

@@ -20,8 +20,9 @@ describe("Portal Role Mapping & Redirection", () => {
       expect(getRolePortal("STUDENT")).toBe(ROLE_PORTALS.STUDENT);
     });
 
-    it("returns /sessions for PROCTOR", () => {
-      expect(getRolePortal("PROCTOR")).toBe(ROLE_PORTALS.STUDENT);
+    it("returns /monitoring for PROCTOR", () => {
+      expect(getRolePortal("PROCTOR")).toBe(ROLE_PORTALS.PROCTOR);
+      expect(getRolePortal("PROCTOR")).toBe("/monitoring");
     });
 
     it("falls back to candidate portal for unknown/empty role", () => {

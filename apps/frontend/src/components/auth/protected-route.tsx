@@ -84,7 +84,12 @@ export function ProtectedRoute({ children, allowedRoles }: ProtectedRouteProps) 
   // Role check: if user's role is not permitted
   if (allowedRoles && user && !allowedRoles.includes(user.role)) {
     const defaultRoute = getRolePortal(user.role);
-    const portalName = user.role === "TEACHER" || user.role === "ADMIN" ? "Educator" : "Candidate";
+    const portalName =
+      user.role === "TEACHER" || user.role === "ADMIN"
+        ? "Educator"
+        : user.role === "PROCTOR"
+          ? "Monitoring"
+          : "Candidate";
 
     return (
       <div className="flex min-h-[60vh] items-center justify-center p-4">

@@ -185,7 +185,7 @@ export default function StudentSessionsPage() {
   };
 
   return (
-    <ProtectedRoute allowedRoles={["STUDENT", "ADMIN", "PROCTOR"]}>
+    <ProtectedRoute allowedRoles={["STUDENT", "ADMIN"]}>
       <div className="min-h-screen bg-background pb-16">
         <div className={DESIGN_TOKENS.layout.container}>
           <div className={`${DESIGN_TOKENS.layout.pageSection} flex flex-col gap-6`}>

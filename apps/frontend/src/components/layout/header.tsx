@@ -5,7 +5,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useAuthStore } from "@/store/auth-store";
 import { APP_CONFIG, DESIGN_TOKENS, getRolePortal } from "@/lib/constants";
-import { LogOut, Menu, X, User as UserIcon, BookOpen, Clock } from "lucide-react";
+import { LogOut, Menu, X, User as UserIcon, BookOpen, Clock, Activity, UserPlus } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 
@@ -55,7 +55,7 @@ export function Header() {
               )}
               {isHydrated &&
                 isAuthenticated &&
-                (user?.role === "STUDENT" || user?.role === "PROCTOR" || user?.role === "ADMIN") && (
+                (user?.role === "STUDENT" || user?.role === "ADMIN") && (
                   <>
                     <Link
                       href="/my-exams"
@@ -73,6 +73,24 @@ export function Header() {
                     </Link>
                   </>
                 )}
+              {isHydrated && isAuthenticated && user && user.role !== "STUDENT" && (
+                <Link
+                  href="/monitoring"
+                  className="text-muted-foreground hover:text-foreground transition-colors flex items-center gap-1.5"
+                >
+                  <Activity className="size-4" />
+                  Monitoring
+                </Link>
+              )}
+              {isHydrated && isAuthenticated && user?.role === "ADMIN" && (
+                <Link
+                  href="/admin/users"
+                  className="text-muted-foreground hover:text-foreground transition-colors flex items-center gap-1.5"
+                >
+                  <UserPlus className="size-4" />
+                  Accounts
+                </Link>
+              )}
               {(!isHydrated || !isAuthenticated) && (
                 <>
                   <Link
@@ -167,7 +185,7 @@ export function Header() {
             )}
             {isHydrated &&
               isAuthenticated &&
-              (user?.role === "STUDENT" || user?.role === "PROCTOR" || user?.role === "ADMIN") && (
+              (user?.role === "STUDENT" || user?.role === "ADMIN") && (
                 <>
                   <Link
                     href="/my-exams"
@@ -187,6 +205,26 @@ export function Header() {
                   </Link>
                 </>
               )}
+            {isHydrated && isAuthenticated && user && user.role !== "STUDENT" && (
+              <Link
+                href="/monitoring"
+                onClick={() => setMobileMenuOpen(false)}
+                className="px-3 py-2 rounded-md text-sm font-medium hover:bg-muted text-foreground flex items-center gap-2"
+              >
+                <Activity className="size-4" />
+                Monitoring
+              </Link>
+            )}
+            {isHydrated && isAuthenticated && user?.role === "ADMIN" && (
+              <Link
+                href="/admin/users"
+                onClick={() => setMobileMenuOpen(false)}
+                className="px-3 py-2 rounded-md text-sm font-medium hover:bg-muted text-foreground flex items-center gap-2"
+              >
+                <UserPlus className="size-4" />
+                Accounts
+              </Link>
+            )}
             {(!isHydrated || !isAuthenticated) && (
               <>
                 <Link

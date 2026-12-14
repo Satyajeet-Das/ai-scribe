@@ -74,6 +74,12 @@ export const CreateExamSchema = z.object({
     .number({ invalid_type_error: "Duration must be a number" })
     .min(1, "Duration must be at least 1 minute")
     .max(600, "Duration cannot exceed 10 hours (600 minutes)"),
+  /** Minutes of disconnection during which the clock pauses. */
+  disconnectGraceMins: z
+    .number({ invalid_type_error: "Pause allowance must be a number" })
+    .min(0, "Pause allowance cannot be negative")
+    .max(60, "Pause allowance cannot exceed 60 minutes")
+    .optional(),
 });
 
 export type CreateExamFormData = z.infer<typeof CreateExamSchema>;
@@ -100,6 +106,12 @@ export const UpdateExamSchema = z.object({
     .number({ invalid_type_error: "Duration must be a number" })
     .min(1, "Duration must be at least 1 minute")
     .max(600, "Duration cannot exceed 10 hours (600 minutes)")
+    .optional(),
+  /** Minutes of disconnection during which the clock pauses. */
+  disconnectGraceMins: z
+    .number({ invalid_type_error: "Pause allowance must be a number" })
+    .min(0, "Pause allowance cannot be negative")
+    .max(60, "Pause allowance cannot exceed 60 minutes")
     .optional(),
 });
 

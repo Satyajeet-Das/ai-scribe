@@ -25,6 +25,8 @@ import { Card } from "@/components/ui/card";
 import { QuestionManager } from "@/components/question-manager";
 import { ExamDocumentsPanel } from "@/components/exam-documents/exam-documents-panel";
 import { AssignmentManager } from "@/components/assignment-manager";
+import { ProctorManager } from "@/components/monitoring/proctor-manager";
+import { formatDuration } from "@/lib/utils";
 import { ProtectedRoute } from "@/components/auth/protected-route";
 import { EditExamDialog } from "@/components/edit-exam-dialog";
 import { ConfirmActionDialog, type ConfirmActionType } from "@/components/confirm-action-dialog";
@@ -338,6 +340,15 @@ export default function ExamDetailPage({ params }: { params: Promise<{ id: strin
                         </>
                       )}
 
+                      {exam.status === "PUBLISHED" && (
+                        <Link
+                          href={`/monitoring/exams/${exam.id}`}
+                          className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-input bg-background px-3 text-sm font-medium transition-colors hover:bg-muted focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
+                        >
+                          Monitor live
+                        </Link>
+                      )}
+
                       {(exam.status === "PUBLISHED" || exam.status === "ARCHIVED") && (
                         <Link
                           href={`/exams/${exam.id}/responses`}
@@ -367,6 +378,14 @@ export default function ExamDetailPage({ params }: { params: Promise<{ id: strin
                       <Clock className="size-4 text-primary" />
                       Duration: <strong className="text-foreground">{exam.durationMins} minutes</strong>
                     </span>
+                    {(exam.disconnectGraceSeconds ?? 0) > 0 && (
+                      <span>
+                        Pause allowance:{" "}
+                        <strong className="text-foreground">
+                          {formatDuration(exam.disconnectGraceSeconds ?? 0)}
+                        </strong>
+                      </span>
+                    )}
                     <span className="flex items-center gap-1.5">
                       <Users className="size-4 text-primary" />
                       Assigned: <strong className="text-foreground">{exam.assignedCount ?? assignments.filter(a => a.status === "ASSIGNED" || a.status === "ACTIVE").length} students</strong>
@@ -407,6 +426,8 @@ export default function ExamDetailPage({ params }: { params: Promise<{ id: strin
                 onAssignmentChanged={handleReloadAssignments}
               />
             </div>
+
+            <ProctorManager examId={examId} />
           </div>
         </div>
 
