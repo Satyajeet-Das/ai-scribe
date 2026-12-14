@@ -45,6 +45,15 @@ export interface StudentExamRoomProps {
   currentQuestion: StudentQuestionResponse | null;
   totalQuestions?: number;
   initialSeconds?: number;
+  /**
+   * Changes each time the server reports the time, so the countdown is reset
+   * even when the server's figure is the same as last time.
+   */
+  timeSync?: number;
+  /** The exam clock is stopped while the student is disconnected. */
+  paused?: boolean;
+  /** What to tell the student about the connection or added time. */
+  connectionNotice?: { seq: number; tone: "warning" | "info"; text: string } | null;
   answers: Record<string, string>;
   /** "unsaved" means typed text the server has not confirmed yet. */
   saveStatus?: "idle" | "unsaved" | "saving" | "saved" | "failed";
@@ -89,6 +98,9 @@ export function StudentExamRoom({
   currentQuestion,
   totalQuestions: propTotalQuestions,
   initialSeconds = 45 * 60,
+  timeSync = 0,
+  paused = false,
+  connectionNotice = null,
   answers,
   saveStatus = "idle",
   saveError = null,
@@ -136,14 +148,15 @@ export function StudentExamRoom({
   }, [onExpire]);
   const expiredRef = useRef(false);
 
-  // Sync initial seconds if it changes on reconnect
+  // Follow the server: on load, on reconnect and on every report of the time.
   useEffect(() => {
     setSeconds(initialSeconds);
     if (initialSeconds > 0) expiredRef.current = false;
-  }, [initialSeconds]);
+  }, [initialSeconds, timeSync]);
 
   // Countdown timer
   useEffect(() => {
+    if (paused) return;
     if (seconds <= 0) {
       if (!expiredRef.current) {
         expiredRef.current = true;
@@ -153,7 +166,7 @@ export function StudentExamRoom({
     }
     const timer = window.setTimeout(() => setSeconds((prev) => Math.max(0, prev - 1)), 1000);
     return () => window.clearTimeout(timer);
-  }, [seconds]);
+  }, [seconds, paused]);
 
   // Keyboard navigation shortcuts.
   //  - Alt+N / Alt+P work unless the student is typing or a dialog is open.
@@ -270,10 +283,11 @@ export function StudentExamRoom({
               className={`px-3 py-1.5 text-sm font-semibold tabular-nums gap-1.5 ${
                 seconds < 300 ? "animate-pulse" : ""
               }`}
-              aria-label={`Time remaining: ${formattedTime}`}
+              aria-label={`Time remaining: ${formattedTime}${paused ? ", paused" : ""}`}
             >
               <Clock3 className="size-4 shrink-0" />
               <span>{formattedTime}</span>
+              {paused && <span>Paused</span>}
             </Badge>
 
             {/* Submit Button Trigger */}
@@ -290,6 +304,22 @@ export function StudentExamRoom({
           </div>
         </div>
       </header>
+
+      {/* Always in the page, so that what appears in it is announced. */}
+      <div aria-live="assertive" aria-atomic="true" data-testid="connection-status">
+        {connectionNotice && (
+          <p
+            key={connectionNotice.seq}
+            className={`mx-auto mt-4 max-w-6xl rounded-lg border p-3 text-sm font-medium ${
+              connectionNotice.tone === "warning"
+                ? "border-amber-500/40 bg-amber-500/10 text-amber-900 dark:text-amber-200"
+                : "border-primary/30 bg-primary/10"
+            }`}
+          >
+            {connectionNotice.text}
+          </p>
+        )}
+      </div>
 
       {/* Main Workspace */}
       <div className="mx-auto flex-1 w-full max-w-6xl grid gap-6 p-4 sm:p-6 md:grid-cols-[240px_1fr]">

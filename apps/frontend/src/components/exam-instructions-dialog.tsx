@@ -9,6 +9,9 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
+import { useEffect, useState } from "react";
+import { examsApi } from "@/services/api";
+import { formatDuration } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import type { SessionStatus } from "@/types/exam-types";
@@ -39,6 +42,7 @@ export function ExamInstructionsDialog({
   onConfirm,
   loading = false,
 }: ExamInstructionsDialogProps) {
+  const allowanceSeconds = useDisconnectAllowance(open ? exam?.examId ?? exam?.id : undefined);
   if (!exam) return null;
 
   const isCompleted = sessionStatus === "SUBMITTED";
@@ -128,6 +132,12 @@ export function ExamInstructionsDialog({
                 <li>Each answer you select is saved to the server automatically in real time.</li>
                 <li>You can navigate back and forth between questions before submitting.</li>
                 <li>If your connection drops, refreshing the page will seamlessly restore your active exam.</li>
+                {allowanceSeconds > 0 && (
+                  <li>
+                    The timer pauses while you are disconnected, for up to{" "}
+                    {formatDuration(allowanceSeconds)} in total. Longer than that ends the exam.
+                  </li>
+                )}
                 <li>Once you submit, your responses become permanent and cannot be edited.</li>
               </ul>
             </div>
@@ -175,4 +185,27 @@ export function ExamInstructionsDialog({
       </DialogContent>
     </Dialog>
   );
+}
+
+/** The exam's allowance for disconnected time, or 0 when unknown. */
+function useDisconnectAllowance(examId: string | undefined): number {
+  const [found, setFound] = useState<{ examId: string; seconds: number } | null>(null);
+
+  useEffect(() => {
+    if (!examId) return;
+    let cancelled = false;
+    void (async () => {
+      try {
+        const exam = await examsApi.getExam(examId);
+        if (!cancelled) setFound({ examId, seconds: exam?.disconnectGraceSeconds ?? 0 });
+      } catch {
+        // The instructions are still complete without this line.
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [examId]);
+
+  return found && found.examId === examId ? found.seconds : 0;
 }

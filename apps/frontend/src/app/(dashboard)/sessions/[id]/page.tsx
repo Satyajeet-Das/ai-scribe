@@ -9,6 +9,7 @@ import { StudentExamRoom } from "@/components/student-exam-room";
 import { VoiceAssistant, type VoiceActivity } from "@/components/voice/voice-assistant";
 import type { VoiceSessionState } from "@/services/voice/protocol";
 import { ProtectedRoute } from "@/components/auth/protected-route";
+import { useExamConnection } from "@/hooks/use-exam-connection";
 import { sessionsApi, examsApi, ApiError } from "@/services/api";
 import type { Answer, Session, StudentQuestionResponse, SessionStatus } from "@/types/exam-types";
 
@@ -58,6 +59,40 @@ export default function ActiveSessionRoomPage({
 
   const [examTitle, setExamTitle] = useState("Candidate Assessment");
   const [subject, setSubject] = useState("Subject");
+  const [allowanceSeconds, setAllowanceSeconds] = useState(0);
+
+  // Every report of the time resets the countdown, even an unchanged figure.
+  const [timeSync, setTimeSync] = useState(0);
+  const syncTime = useCallback((seconds: number) => {
+    setInitialSeconds(Math.max(0, seconds));
+    setTimeSync((n) => n + 1);
+  }, []);
+
+  // A heartbeat was refused: see whether the exam is over, without reloading
+  // the room under the student.
+  const handleHeartbeatRefused = useCallback(async () => {
+    try {
+      const sess = await sessionsApi.getSession(sessionId);
+      if (sess.status === "SUBMITTED") {
+        setSubmittedAt(sess.submittedAt ? sess.submittedAt.slice(11, 19) : "Completed");
+        setSessionStatus(sess.status);
+      } else if (sess.status === "EXPIRED") {
+        setSessionStatus(sess.status);
+      }
+    } catch {
+      // The next beat asks again.
+    }
+  }, [sessionId]);
+
+  const connection = useExamConnection({
+    sessionId,
+    enabled: !loading && !loadError && session !== null && sessionStatus === "IN_PROGRESS",
+    allowanceSeconds,
+    initialExtraSeconds: session?.extraSeconds ?? 0,
+    onTime: syncTime,
+    onRefused: handleHeartbeatRefused,
+  });
+  const { beatNow } = connection;
 
   // Load Session and Hydrate State from Authoritative Backend
   const loadSession = useCallback(async () => {
@@ -84,7 +119,7 @@ export default function ActiveSessionRoomPage({
 
       // Sync Countdown Timer
       if (sess.remainingSeconds !== undefined && sess.remainingSeconds !== null) {
-        setInitialSeconds(Math.max(0, sess.remainingSeconds));
+        syncTime(sess.remainingSeconds);
       } else if (sess.durationMins) {
         setInitialSeconds(sess.durationMins * 60);
       }
@@ -95,6 +130,7 @@ export default function ActiveSessionRoomPage({
           if (ex) {
             setExamTitle(ex.title);
             setSubject(ex.subject);
+            setAllowanceSeconds(ex.disconnectGraceSeconds ?? 0);
           }
         }).catch(() => {});
       }
@@ -133,7 +169,7 @@ export default function ActiveSessionRoomPage({
     } finally {
       setLoading(false);
     }
-  }, [sessionId]);
+  }, [sessionId, syncTime]);
 
   useEffect(() => {
     loadSession();
@@ -301,6 +337,14 @@ export default function ActiveSessionRoomPage({
     saveChainRef.current = next;
     return next;
   }, [sessionId, markFailed]);
+
+  // Answers that could not be saved while offline are sent as soon as the
+  // connection returns, without the student having to notice and press Retry.
+  const wasOfflineRef = useRef(false);
+  useEffect(() => {
+    if (wasOfflineRef.current && !connection.offline) void flushPending();
+    wasOfflineRef.current = connection.offline;
+  }, [connection.offline, flushPending]);
 
   const handleTextAnswerChange = (text: string) => {
     if (!currentQuestion) return;
@@ -510,13 +554,19 @@ export default function ActiveSessionRoomPage({
         setSessionStatus(sess.status);
       } else if (sess.remainingSeconds && sess.remainingSeconds > 0) {
         // This device's clock ran ahead: carry on with the server's time.
-        setInitialSeconds(sess.remainingSeconds);
+        syncTime(sess.remainingSeconds);
       } else {
         setSessionStatus("EXPIRED");
       }
     } catch {
-      // The server cannot be asked; time is up on this device, so stop here.
-      setSessionStatus("EXPIRED");
+      if (connection.pauses) {
+        // The clock pauses while disconnected, so only the server can say the
+        // exam is over. Ask again as soon as it can be reached.
+        beatNow();
+      } else {
+        // The server cannot be asked; time is up on this device, so stop here.
+        setSessionStatus("EXPIRED");
+      }
     } finally {
       expiringRef.current = false;
     }
@@ -526,8 +576,10 @@ export default function ActiveSessionRoomPage({
   // on reconnect, and after voice navigation). It is authoritative.
   const handleVoiceSessionState = useCallback((state: VoiceSessionState) => {
     if (state.remainingSeconds !== undefined) {
-      setInitialSeconds(Math.max(0, state.remainingSeconds));
+      syncTime(state.remainingSeconds);
     }
+    // The heartbeat says how much was added, and announces it once.
+    if (state.reason === "time_extended") beatNow();
     const question = state.question;
     if (question) {
       if (shownQuestionIdRef.current !== question.id) {
@@ -541,7 +593,7 @@ export default function ActiveSessionRoomPage({
       }
       setCurrentQuestion(question);
     }
-  }, [flushPending]);
+  }, [flushPending, syncTime, beatNow]);
 
   // Voice assistant: the backend confirmed an answer was persisted. The
   // selection shown on screen is re-read from the HTTP API rather than assumed.
@@ -582,7 +634,7 @@ export default function ActiveSessionRoomPage({
   // Loading State
   if (loading) {
     return (
-      <ProtectedRoute allowedRoles={["STUDENT", "ADMIN", "PROCTOR"]}>
+      <ProtectedRoute allowedRoles={["STUDENT", "ADMIN"]}>
         <div className="flex min-h-screen items-center justify-center p-4 bg-background">
           <div className="flex flex-col items-center gap-3">
             <Loader2 className="size-8 animate-spin text-primary" />
@@ -596,7 +648,7 @@ export default function ActiveSessionRoomPage({
   // Load Error State
   if (loadError) {
     return (
-      <ProtectedRoute allowedRoles={["STUDENT", "ADMIN", "PROCTOR"]}>
+      <ProtectedRoute allowedRoles={["STUDENT", "ADMIN"]}>
         <div className="flex min-h-screen items-center justify-center p-4 bg-background">
           <Card className="w-full max-w-md p-6 border-destructive/20 text-center">
             <CardHeader className="flex flex-col items-center">
@@ -626,7 +678,7 @@ export default function ActiveSessionRoomPage({
   // Terminal State: SUBMITTED
   if (sessionStatus === "SUBMITTED") {
     return (
-      <ProtectedRoute allowedRoles={["STUDENT", "ADMIN", "PROCTOR"]}>
+      <ProtectedRoute allowedRoles={["STUDENT", "ADMIN"]}>
         <div className="flex min-h-screen items-center justify-center p-4 bg-background">
           <Card className="w-full max-w-md text-center p-6 shadow-md border" data-testid="exam-submitted-card">
             <CardHeader className="flex flex-col items-center">
@@ -659,7 +711,7 @@ export default function ActiveSessionRoomPage({
   // Terminal State: EXPIRED
   if (sessionStatus === "EXPIRED") {
     return (
-      <ProtectedRoute allowedRoles={["STUDENT", "ADMIN", "PROCTOR"]}>
+      <ProtectedRoute allowedRoles={["STUDENT", "ADMIN"]}>
         <div className="flex min-h-screen items-center justify-center p-4 bg-background">
           <Card className="w-full max-w-md text-center p-6 shadow-md border border-destructive/30" data-testid="exam-expired-card">
             <CardHeader className="flex flex-col items-center">
@@ -687,11 +739,14 @@ export default function ActiveSessionRoomPage({
 
   // Active State: IN_PROGRESS
   return (
-    <ProtectedRoute allowedRoles={["STUDENT", "ADMIN", "PROCTOR"]}>
+    <ProtectedRoute allowedRoles={["STUDENT", "ADMIN"]}>
       <StudentExamRoom
         currentQuestion={currentQuestion}
         totalQuestions={currentQuestion?.totalQuestions || 1}
         initialSeconds={initialSeconds}
+        timeSync={timeSync}
+        paused={connection.paused}
+        connectionNotice={connection.notice}
         answers={answers}
         saveStatus={saveStatus}
         saveError={saveError}

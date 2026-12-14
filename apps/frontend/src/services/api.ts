@@ -6,6 +6,8 @@ import type {
   StudentAssignedExam,
   BulkAssignResult,
   Session,
+  HeartbeatResponse,
+  HeartbeatSignal,
   Answer,
   AnswerPayload,
   ExamStatus,
@@ -399,6 +401,7 @@ export const examsApi = {
     subject: string;
     description: string;
     durationMins: number;
+    disconnectGraceSeconds?: number;
   }): Promise<Exam> {
     return apiFetch<Exam>("/exams", {
       method: "POST",
@@ -720,6 +723,18 @@ export const sessionsApi = {
 
   async getSession(id: string): Promise<Session> {
     return apiFetch<Session>(`/sessions/${id}`);
+  },
+
+  /** Tells the server the exam room is connected, which keeps the clock fair. */
+  async heartbeat(
+    id: string,
+    payload: { clientId: string; signals: HeartbeatSignal[] }
+  ): Promise<HeartbeatResponse> {
+    return apiFetch<HeartbeatResponse>(`/sessions/${id}/heartbeat`, {
+      method: "POST",
+      body: JSON.stringify(payload),
+      timeoutMs: 10000,
+    });
   },
 
   async getCurrentQuestion(sessionId: string): Promise<StudentQuestionResponse> {

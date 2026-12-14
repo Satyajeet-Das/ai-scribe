@@ -112,6 +112,8 @@ const questionSchema = z.object({
 const sessionStateSchema = z.object({
   status: z.string(),
   remainingSeconds: z.number().optional(),
+  /** Why the server sent this unasked, for example "time_extended". */
+  reason: z.string().optional(),
   question: questionSchema.optional(),
 });
 

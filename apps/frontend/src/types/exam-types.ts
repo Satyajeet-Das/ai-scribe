@@ -9,6 +9,8 @@ export interface Exam {
   subject: string;
   description: string;
   durationMins: number;
+  /** Disconnected time, in seconds, during which the exam clock pauses. 0 never pauses. */
+  disconnectGraceSeconds?: number;
   status: ExamStatus;
   createdBy: string;
   publishedAt?: string;
@@ -85,9 +87,21 @@ export interface Session {
   submittedAt?: string;
   durationMins?: number;
   remainingSeconds?: number;
+  paused?: boolean;
+  extraSeconds?: number;
+  allowanceRemainingSeconds?: number;
   createdAt?: string;
   updatedAt?: string;
 }
+
+/** What the server answers to a heartbeat. */
+export interface HeartbeatResponse extends Session {
+  disconnectCount: number;
+  offlineSeconds: number;
+  intervalSeconds: number;
+}
+
+export type HeartbeatSignal = "tab_hidden" | "tab_visible" | "online" | "offline";
 
 export interface StudentOptionResponse {
   id: string;
