@@ -32,6 +32,14 @@ func (m *MockAuthService) Register(ctx context.Context, req auth.RegisterRequest
 	return args.Get(0).(*auth.UserResponse), args.Error(1)
 }
 
+func (m *MockAuthService) CreateUser(ctx context.Context, req auth.RegisterRequest) (*auth.UserResponse, error) {
+	args := m.Called(ctx, req)
+	if args.Get(0) == nil {
+		return nil, args.Error(1)
+	}
+	return args.Get(0).(*auth.UserResponse), args.Error(1)
+}
+
 func (m *MockAuthService) Login(ctx context.Context, req auth.LoginRequest) (*auth.LoginResponse, string, time.Time, error) {
 	args := m.Called(ctx, req)
 	if args.Get(0) == nil {

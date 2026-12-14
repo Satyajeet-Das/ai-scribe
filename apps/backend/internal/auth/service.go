@@ -19,10 +19,16 @@ import (
 var (
 	ErrPasswordTooShort = errors.New("password must be at least 8 characters long")
 	ErrInvalidRole      = errors.New("invalid user role")
+	// ErrRoleNotSelfAssignable is returned when a public registration asks for
+	// a role that only an administrator may give.
+	ErrRoleNotSelfAssignable = errors.New("this role cannot be chosen at registration; an administrator must create the account")
 )
 
 type Service interface {
 	Register(ctx context.Context, req RegisterRequest) (*UserResponse, error)
+	// CreateUser creates an account with any role. Only an administrator's
+	// request may reach it.
+	CreateUser(ctx context.Context, req RegisterRequest) (*UserResponse, error)
 	Login(ctx context.Context, req LoginRequest) (*LoginResponse, string, time.Time, error)
 	Refresh(ctx context.Context, rawRefreshToken string) (*RefreshResponse, string, time.Time, error)
 	Logout(ctx context.Context, identity *platformauth.AuthenticatedIdentity, rawRefreshToken string) error
@@ -54,6 +60,16 @@ func NewService(
 }
 
 func (s *authService) Register(ctx context.Context, req RegisterRequest) (*UserResponse, error) {
+	// Anyone on the internet can call this, so it gives out only the two roles
+	// that carry no power over other people's exams.
+	if req.Role.IsValid() && req.Role != platformauth.RoleStudent && req.Role != platformauth.RoleTeacher {
+		s.logger.Warn().Str("event", "auth.privileged_registration_refused").Str("role", string(req.Role)).Msg("registration refused")
+		return nil, ErrRoleNotSelfAssignable
+	}
+	return s.CreateUser(ctx, req)
+}
+
+func (s *authService) CreateUser(ctx context.Context, req RegisterRequest) (*UserResponse, error) {
 	if len(req.Password) < 8 {
 		return nil, ErrPasswordTooShort
 	}

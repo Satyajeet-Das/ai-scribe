@@ -1,6 +1,7 @@
 package auth
 
 import (
+	"context"
 	"errors"
 	"net/http"
 	"strings"
@@ -48,14 +49,32 @@ func (h *Handler) RegisterRoutes(g *echo.Group, authMiddleware echo.MiddlewareFu
 	authGroup.GET("/me", h.Me, authMiddleware)
 }
 
+// RegisterAdminRoutes mounts account creation for administrators, the only way
+// to create a proctor or another administrator.
+func (h *Handler) RegisterAdminRoutes(g *echo.Group, authMiddleware, adminOnly echo.MiddlewareFunc) {
+	g.POST("/admin/users", h.CreateUser, authMiddleware, adminOnly)
+}
+
 func (h *Handler) Register(c echo.Context) error {
+	return h.createAccount(c, h.service.Register)
+}
+
+// CreateUser creates an account with any role. The route is administrator only.
+func (h *Handler) CreateUser(c echo.Context) error {
+	return h.createAccount(c, h.service.CreateUser)
+}
+
+func (h *Handler) createAccount(c echo.Context, create func(context.Context, RegisterRequest) (*UserResponse, error)) error {
 	var req RegisterRequest
 	if err := validation.BindAndValidate(c, &req); err != nil {
 		return err
 	}
 
-	userResp, err := h.service.Register(c.Request().Context(), req)
+	userResp, err := create(c.Request().Context(), req)
 	if err != nil {
+		if errors.Is(err, ErrRoleNotSelfAssignable) {
+			return httperrs.NewForbiddenError(err.Error(), true)
+		}
 		if errors.Is(err, user.ErrRollNoAlreadyExists) {
 			return httperrs.NewConflictError("Student with this roll number already exists", true)
 		}
