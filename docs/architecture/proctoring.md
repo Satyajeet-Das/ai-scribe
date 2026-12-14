@@ -26,7 +26,7 @@ Each sweep records that the server is running. At startup, if no instance was ru
 
 ## 2. What the exam room must do
 
-The backend is complete without frontend changes, but **the pause stays off until the exam room sends heartbeats.**
+The exam room does this in `apps/frontend` (`hooks/use-heartbeat.ts` and `hooks/use-exam-connection.ts`). The pause works only for a room that sends heartbeats.
 
 - `POST /api/v1/sessions/{id}/heartbeat` every `intervalSeconds` (15 s) with `{ "clientId": "...", "signals": [] }`.
   - `clientId` identifies the tab and must survive a reload (`sessionStorage`), or a reload looks like a second client.
@@ -61,7 +61,7 @@ PROCTOR and ADMIN accounts are created by an administrator (`POST /api/v1/admin/
 | `POST /monitoring/sessions/{id}/extra-time` | `{ "minutes", "reason", "requestId" }` |
 | `GET /monitoring/summary` | Service-wide counts (administrator) |
 
-Dashboards poll; there is no push channel.
+Dashboards poll (every 10 s while the tab is visible); there is no push channel. The screens are under `/monitoring`; proctor assignment is on the exam's page and staff accounts are under `/admin/users`.
 
 Extra time is for sessions in progress only. It is written and audited in one transaction, and a repeated `requestId` adds nothing. It does not revive an expired session.
 

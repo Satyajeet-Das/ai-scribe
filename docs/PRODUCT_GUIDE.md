@@ -72,7 +72,7 @@ The system is being designed and validated for roughly **1,000 users to begin wi
 | **Student (candidate)** | A learner sitting assigned exams, often visually impaired | See their assigned exams, take them by voice/keyboard/typing, submit |
 | **Teacher (educator)** | Creates and marks exams | Create exams and questions, import PDFs, assign students, review responses, listen to recordings, mark papers. **Only sees their own exams.** |
 | **Administrator** | Oversees the institution | Everything a teacher can do, across all teachers' exams, including filtering by teacher |
-| **Proctor** 🔧 | Monitors assigned live exams | Sees connection and progress, handles alerts, gives extra time. Never sees answers. The server side is built; screens are not (see §17.4) |
+| **Proctor** ✅ | Monitors assigned live exams | Sees connection and progress, handles alerts, gives extra time. Never sees answers (see §17.4) |
 
 **Access rules in plain words**
 - A student can never open teacher tools.
@@ -248,7 +248,7 @@ The exam room is a single focused screen:
 | Time runs out | Typed text is saved first; then the server decides if the exam is over. Voice is shut off immediately. |
 | The answer changed elsewhere (for example, a dictation was confirmed while the student was typing) | The student chooses **Keep my version** or **Use the saved answer**. Nothing is overwritten silently. |
 
-> **Note on the timer:** the server can now **pause the clock during disconnections**, up to an allowance the teacher sets on the exam. The exam room does not yet report its connection, so today time spent disconnected still counts. See [§17.2](#172-fair-timer-pause-and-resume-for-disconnections).
+> **Note on the timer:** when the teacher sets a pause allowance on an exam, **the clock stops while the student is disconnected**, up to that total. The room says so when the connection drops and when it returns. See [§17.2](#172-fair-timer-pause-and-resume-for-disconnections).
 
 ---
 
@@ -657,9 +657,9 @@ Quality approach: features are developed one at a time, with automated tests (in
 
 An honest list of what the product does **not** do yet.
 
-- **Timer pause for disconnections** — built on the server, but not active until the exam room reports its connection. (See §17.2.)
+- **Timer pause for disconnections** — off unless the teacher sets an allowance on the exam. (See §17.2.)
 - **STEM content** — maths and graphs are not yet given special accessible treatment; diagrams rely on confirmed text descriptions.
-- **Live monitoring** — no proctor dashboard screen yet; the server side is built.
+- **Live monitoring** — screens refresh every ten seconds; there is no instant push. (See §17.4.)
 - **Students can't see their marks** — marking is visible to teachers only.
 - **No result export.**
 - **Single speech provider** — Deepgram for both speech recognition and speech output.
@@ -677,18 +677,18 @@ An honest list of what the product does **not** do yet.
 - Improve how warnings are explained to teachers.
 - Keep the project documentation in step with the screens that now exist.
 
-### 17.2 Fair timer: pause and resume for disconnections  🔧
+### 17.2 Fair timer: pause and resume for disconnections  ✅
 **Why:** Assistive technology can crash, and Wi-Fi can drop. Today a 15-minute outage in a 60-minute exam costs the student 15 minutes of working time. That is unfair to the people this product exists to help.
 
-**How it works (server built; exam room screens still to do):**
+**How it works:**
 - The exam clock counts only **active connected time**, measured by a regular heartbeat from the exam room.
 - If the heartbeat stops, the clock **pauses**.
 - To prevent misuse (disconnecting on purpose to look things up), there are guardrails:
   - A **maximum offline allowance** per exam, set by the teacher and off by default (suggested 15 minutes in total). Exceed it and the session expires.
   - An **absolute cut-off window**, so an exam cannot drag on indefinitely.
   - **Every disconnect and reconnect is recorded** and visible to the teacher.
-- **Accessible announcements:** a loud, clear message when the connection drops ("Connection interrupted · timer paused, reconnect within …") and when it returns ("Connection restored; your timer has resumed").
-- **Teacher visibility:** an "Integrity & Connectivity" view per candidate — connected, paused (and for how long), or completed with N disconnects.
+- **Accessible announcements:** a clear message when the connection drops, saying whether the timer is paused and for how much longer, when it returns, and when extra time is added.
+- **Teacher visibility:** the monitoring screens show each candidate as connected, disconnected (and whether the timer is paused) or finished, with time offline and every disconnection.
 
 ### 17.3 STEM accessibility (Sprint 13)  📋
 Maths and graphs are the hardest content for blind students. Planned:
@@ -697,15 +697,15 @@ Maths and graphs are the hardest content for blind students. Planned:
 - **Accessible verbal descriptions** of figures and diagrams.
 - **Richer storage of tables and figures** than the current "text inside the question".
 
-### 17.4 Proctoring and monitoring (Sprint 14)  🔧
-The server side is built; the dashboard screens are not. It gives:
+### 17.4 Proctoring and monitoring (Sprint 14)  ✅
+Staff open **Monitoring** to watch exams as they are sat. It gives:
 - See **active sessions**, connection status and session health.
 - See **exam progress** (for example, how far through the paper a student is) without exposing answers unnecessarily.
 - **System alerts** and flags for suspicious *technical* events.
 - **Extra time** for a student after a technical failure, with a written reason, audited.
 - Operational counts for administrators.
 
-Proctors see only the exams they are assigned to. There is no webcam or microphone analysis. Details: [proctoring](architecture/proctoring.md).
+Proctors see only the exams they are assigned to. A teacher assigns them on the exam's page, and an administrator creates their accounts under **Accounts**. There is no webcam or microphone analysis. Details: [proctoring](architecture/proctoring.md).
 
 Design constraint: monitoring must not reveal exam answers beyond what is truly needed.
 
@@ -767,9 +767,9 @@ Not committed, but fit the product's direction:
 | Audit log for sensitive actions | ✅ Built (foundation) |
 | PDF import — backend | 🟡 Built, off by default |
 | PDF import — upload, status, review and approval screens | 🔧 Built, being polished |
-| Timer pause/resume during disconnections | 🔧 Server built, off by default; exam room not yet |
+| Timer pause/resume during disconnections | ✅ Built, off until an allowance is set |
 | STEM accessibility (graphs, maths) | 📋 Planned |
-| Proctoring and monitoring | 🔧 Server built; screens not yet |
+| Proctoring and monitoring | ✅ Built |
 | Complete exam-interaction audit trail | 📋 Planned |
 | Production hardening | 📋 Planned |
 | Deployment and scale | 📋 Planned |
